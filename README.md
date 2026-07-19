@@ -6,7 +6,9 @@ where OpenGL lives behind a Render Hardware Interface (RHI) so the rest of the e
 
 ## Status
 
-Bootstrap — workspace scaffolding only. No engine subsystems implemented yet.
+**M0 — Bootstrap** ✅ — a window opens, the RHI clears the framebuffer to a color, and a Dear ImGui
+overlay draws live frame stats. Proves the platform + RHI init path, with the `Engine` owning every
+subsystem and no OpenGL header included above the RHI. Next up: **M1 — Hello Triangle**.
 
 ## Layout
 
@@ -19,12 +21,37 @@ third_party/ # dependencies (fetched via CMake FetchContent)
 docs/        # architecture & roadmap
 ```
 
-## Build (placeholder)
+## Build
 
 ```sh
-cmake -S . -B build
-cmake --build build
+cmake -S . -B build           # configure; fetches deps on first run (needs network)
+cmake --build build -j        # build the engine libraries + demos
+ctest --test-dir build        # run unit tests (doctest) + the GL-boundary check
 ```
 
-Requires CMake ≥ 3.20 and a C++20 compiler. Dependencies (GLFW, glad, stb, tinygltf, Dear ImGui,
-doctest) are pulled via CMake `FetchContent` as modules come online.
+Requires **CMake ≥ 3.20** and a **C++20 compiler** (developed with GCC 13). Most dependencies —
+GLFW, glad, Dear ImGui, doctest — are fetched automatically via CMake `FetchContent`, pinned to
+fixed versions in [cmake/deps.cmake](cmake/deps.cmake).
+
+### Linux system packages
+
+GLFW links against the OS windowing system, so its development headers must come from your system
+package manager (they can't be vendored). On a Debian/Ubuntu **X11** session:
+
+```sh
+sudo apt install libxinerama-dev libxcursor-dev libxi-dev
+```
+
+(`libx11-dev` and `libxrandr-dev` are typically already installed.) The build selects GLFW's **X11**
+backend by default; on a Wayland session, flip `GLFW_BUILD_WAYLAND`/`GLFW_BUILD_X11` in
+`cmake/deps.cmake` and install the Wayland dev packages (`libwayland-dev`, `libxkbcommon-dev`,
+`wayland-protocols`) instead.
+
+## Run
+
+Milestone demos are independent executables under `sandbox/`. The M0 bootstrap — window, colored
+clear, and an ImGui frame-stats overlay (ESC to close):
+
+```sh
+./build/bin/m0_bootstrap
+```
