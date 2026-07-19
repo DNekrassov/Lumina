@@ -28,3 +28,6 @@ vcpkg_installed/
 # Editor / tooling
 .cache/
 .DS_Store
+
+# Claude Code — personal/local only (CLAUDE.md and .claude/skills/ ARE tracked)
+.claude/settings.local.json
