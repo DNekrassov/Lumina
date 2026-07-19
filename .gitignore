@@ -28,6 +28,11 @@ vcpkg_installed/
 # Editor / tooling
 .cache/
 .DS_Store
+.vscode/
+
+# Runtime artifacts
+# Dear ImGui's generated window-layout file
+imgui.ini
 
 # Claude Code — personal/local only (CLAUDE.md and .claude/skills/ ARE tracked)
 .claude/settings.local.json
