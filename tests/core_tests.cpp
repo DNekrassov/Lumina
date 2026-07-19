@@ -75,3 +75,27 @@ TEST_CASE("clear() empties the map and staleness holds across it") {
     CHECK(map.get(a) == nullptr);
     CHECK(map.get(b) == nullptr);
 }
+
+TEST_CASE("forEach visits only live values, skipping erased slots") {
+    SlotMap<int> map;
+    auto         a = map.insert(1);
+    map.insert(2);
+    auto         c = map.insert(3);
+    REQUIRE(map.erase(a)); // punch a hole at the front
+    REQUIRE(map.erase(c)); // and one at the back
+
+    int count = 0;
+    int sum = 0;
+    map.forEach([&](int v) {
+        ++count;
+        sum += v;
+    });
+    CHECK(count == 1); // only value 2 survives
+    CHECK(sum == 2);
+
+    // const overload compiles and sees the same live set.
+    const auto& cmap = map;
+    int ccount = 0;
+    cmap.forEach([&](const int&) { ++ccount; });
+    CHECK(ccount == 1);
+}

@@ -1,7 +1,9 @@
 #pragma once
 
+#include "lumina/rhi/resources.hpp"
 #include "lumina/rhi/types.hpp"
 
+#include <cstdint>
 #include <memory>
 
 namespace lumina::platform {
@@ -33,6 +35,35 @@ public:
 
     /// Present the completed frame (swaps the window's buffers).
     virtual void present() = 0;
+
+    // --- Resource creation: descriptors in, handles out ---------------------
+    // The returned handle indexes a backend-owned slot-map. An invalid handle
+    // means creation failed (e.g. a shader that would not compile) — the info
+    // log is emitted via core::Log so failures are loud.
+
+    virtual BufferHandle createBuffer(const BufferDesc& desc) = 0;
+    virtual ShaderHandle createShader(const ShaderDesc& desc) = 0;
+    virtual PipelineHandle createPipeline(const PipelineDesc& desc) = 0;
+
+    virtual void destroyBuffer(BufferHandle handle) = 0;
+    virtual void destroyShader(ShaderHandle handle) = 0;
+    virtual void destroyPipeline(PipelineHandle handle) = 0;
+
+    // --- Immediate-mode draw ------------------------------------------------
+    // Thin bind/draw primitives. Sorting/batching is a renderer-layer concern
+    // (the RenderQueue, M3) built on top of these, not baked in here.
+
+    /// Bind a pipeline: its shader program + vertex format become current.
+    virtual void bindPipeline(PipelineHandle handle) = 0;
+
+    /// Bind a vertex buffer to a layout binding slot of the current pipeline.
+    virtual void bindVertexBuffer(BufferHandle handle,
+                                  std::uint32_t binding = 0) = 0;
+
+    /// Draw `vertexCount` vertices from the bound buffer, starting at
+    /// `firstVertex`, using the current pipeline's topology.
+    virtual void draw(std::uint32_t vertexCount,
+                      std::uint32_t firstVertex = 0) = 0;
 };
 
 /// Construct the OpenGL 4.5 backend for `window`. The device loads GL through

@@ -18,9 +18,22 @@ Engine::Engine(const EngineConfig& config)
     LUM_LOG_INFO("engine '{}' initialised", config.appName);
 }
 
-Engine::~Engine() { LUM_LOG_INFO("engine shutting down"); }
+Engine::~Engine() {
+    // Detach layers in reverse push order while device_/window_ are still alive,
+    // so onDetach can safely release GPU resources.
+    for (auto it = layers_.rbegin(); it != layers_.rend(); ++it) {
+        (*it)->onDetach(*device_);
+    }
+    layers_.clear();
+    LUM_LOG_INFO("engine shutting down");
+}
 
-void Engine::run(const std::function<void(const FrameStats&)>& onGui) {
+void Engine::pushLayer(std::unique_ptr<Layer> layer) {
+    layer->onAttach(*device_);
+    layers_.push_back(std::move(layer));
+}
+
+void Engine::run() {
     using clock = std::chrono::steady_clock;
     auto previous = clock::now();
 
@@ -32,18 +45,23 @@ void Engine::run(const std::function<void(const FrameStats&)>& onGui) {
         const auto now = clock::now();
         const double dt = std::chrono::duration<double>(now - previous).count();
         previous = now;
-        const FrameStats stats{dt, dt > 0.0 ? 1.0 / dt : 0.0};
 
-        // 3) Build the ImGui frame. Widgets are plain ImGui:: calls supplied by
-        //    the caller — no GL, no backend detail leaks up here.
+        // 3) Begin the ImGui frame, then update layer logic.
         debugUi_->beginFrame();
-        if (onGui) {
-            onGui(stats);
+        for (auto& layer : layers_) {
+            layer->onUpdate(dt);
         }
 
-        // 4) Render: clear the framebuffer, draw the overlay over it, present.
+        // 4) Render: clear, let layers draw 3D over it, let layers build ImGui,
+        //    then draw the overlay on top, and present.
         device_->beginFrame();
         device_->clear(clearColor_);
+        for (auto& layer : layers_) {
+            layer->onRender(*device_);
+        }
+        for (auto& layer : layers_) {
+            layer->onGui();
+        }
         debugUi_->render();
         device_->present();
     }

@@ -1,14 +1,15 @@
 #pragma once
 
+#include "lumina/app/layer.hpp"
 #include "lumina/platform/glfw_platform.hpp"
 #include "lumina/platform/window.hpp"
 #include "lumina/rhi/debug_ui.hpp"
 #include "lumina/rhi/device.hpp"
 #include "lumina/rhi/types.hpp"
 
-#include <functional>
 #include <memory>
 #include <string>
+#include <vector>
 
 namespace lumina::app {
 
@@ -17,13 +18,8 @@ struct EngineConfig {
     std::string appName = "Lumina";
 };
 
-/// Per-frame timing handed to the GUI callback each frame.
-struct FrameStats {
-    double dtSeconds = 0.0; ///< time since the previous frame
-    double fps = 0.0;       ///< instantaneous 1/dt
-};
-
-/// Owns and wires the engine subsystems, and runs the main loop.
+/// Owns and wires the engine subsystems, holds the LayerStack, and runs the
+/// main loop.
 ///
 /// This is the "no singletons / explicit ownership" invariant made concrete:
 /// the Engine holds each subsystem by value or unique_ptr and injects the
@@ -39,12 +35,17 @@ public:
     Engine(const Engine&) = delete;
     Engine& operator=(const Engine&) = delete;
 
-    /// Run until the window is closed. Each frame: poll input, compute dt, let
-    /// `onGui` build ImGui widgets, then clear + draw the overlay + present.
-    /// (`onGui` is M0's stand-in for the LayerStack, which arrives in M1+.)
-    void run(const std::function<void(const FrameStats&)>& onGui);
+    /// Push a layer and attach it immediately (onAttach runs now, while the
+    /// device is live, so a layer can create GPU resources on attach). Layers
+    /// update/render in push order and detach in reverse at shutdown.
+    void pushLayer(std::unique_ptr<Layer> layer);
 
-    /// The live clear color. Exposed by reference so a demo/overlay can edit it
+    /// Run until the window is closed, driving the layer stack each frame:
+    /// poll input, update(dt), clear, render layers, build+draw the ImGui
+    /// overlay, present.
+    void run();
+
+    /// The live clear color. Exposed by reference so a layer can edit it
     /// (e.g. an ImGui color picker) and see the change next frame.
     rhi::Rgba& clearColor() { return clearColor_; }
     const rhi::Rgba& clearColor() const { return clearColor_; }
@@ -52,11 +53,13 @@ public:
 private:
     // Declaration order == init order == reverse of teardown order. Do not
     // reorder: window_ must outlive device_/debugUi_, and platform_ must
-    // outlive window_.
+    // outlive window_. layers_ is last so it tears down first — though the
+    // destructor detaches layers explicitly while device_ is still alive.
     platform::GlfwPlatform platform_;
     std::unique_ptr<platform::IWindow> window_;
     std::unique_ptr<rhi::IDevice> device_;
     std::unique_ptr<rhi::IDebugUi> debugUi_;
+    std::vector<std::unique_ptr<Layer>> layers_;
 
     rhi::Rgba clearColor_{0.10f, 0.12f, 0.15f, 1.0f};
 };

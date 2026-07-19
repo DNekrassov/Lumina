@@ -2,16 +2,46 @@
 
 #include "lumina/core/assert.hpp"
 #include "lumina/core/log.hpp"
+#include "lumina/core/slot_map.hpp"
 #include "lumina/platform/window.hpp"
+
+#include "gl_shader.hpp"
+#include "gl_types.hpp"
 
 // The ONE place (with its sibling gl_debug_ui.cpp) allowed to include GL.
 #include <glad/gl.h>
+
+#include <cstdint>
 
 namespace lumina::rhi {
 
 namespace {
 
-/// Map a GL debug message severity to one of our log levels.
+// --- backend-side resource records ------------------------------------------
+// Stored in slot-maps keyed by handles; these hold the concrete GL names.
+struct GlBuffer {
+    GLuint id = 0;
+    GLsizeiptr size = 0;
+};
+struct GlProgram {
+    GLuint program = 0;
+};
+struct GlPipeline {
+    GLuint vao = 0;
+    GLuint program = 0;
+    GLenum topology = GL_TRIANGLES;
+    GLsizei stride = 0;
+};
+
+/// Reinterpret a handle from one phantom tag to another. Handle<T> is just
+/// {index, generation} regardless of T, so this bridges the public RHI tags
+/// (BufferTag/…) and the backend's slot-map tags (GlBuffer/…) with no runtime
+/// cost. Confined to the backend — the public API only ever sees the RHI tags.
+template <class ToTag, class FromTag>
+core::Handle<ToTag> handleCast(core::Handle<FromTag> h) {
+    return core::Handle<ToTag>{h.index, h.generation};
+}
+
 core::LogLevel severityToLevel(GLenum severity) {
     switch (severity) {
     case GL_DEBUG_SEVERITY_HIGH:   return core::LogLevel::Error;
@@ -34,7 +64,8 @@ void GLAD_API_PTR glDebugCallback(GLenum /*source*/, GLenum type, GLuint id,
 }
 
 /// Concrete OpenGL 4.5 device. Holds the window to load GL, size the viewport,
-/// and present. Immediate-style for M0 — no command buffers yet.
+/// and present, plus slot-maps owning the created GPU resources. Immediate-
+/// style for M1 — no command buffers yet.
 class GlDevice final : public IDevice {
 public:
     explicit GlDevice(platform::IWindow& window) : window_(window) {
@@ -52,8 +83,16 @@ public:
         installDebugCallback();
     }
 
+    ~GlDevice() override {
+        // Sweep any resources the caller didn't explicitly destroy, so no GPU
+        // object outlives the device. This is the slot-map's forEach in action.
+        pipelines_.forEach([](GlPipeline& p) { glDeleteVertexArrays(1, &p.vao); });
+        programs_.forEach([](GlProgram& p) { glDeleteProgram(p.program); });
+        buffers_.forEach([](GlBuffer& b) { glDeleteBuffers(1, &b.id); });
+    }
+
+    // --- frame ops ----------------------------------------------------------
     void beginFrame() override {
-        // Default framebuffer; viewport tracks the (possibly resized) window.
         const auto size = window_.framebufferSize();
         glBindFramebuffer(GL_FRAMEBUFFER, 0);
         glViewport(0, 0, size.width, size.height);
@@ -65,6 +104,111 @@ public:
     }
 
     void present() override { window_.swapBuffers(); }
+
+    // --- resource creation --------------------------------------------------
+    BufferHandle createBuffer(const BufferDesc& desc) override {
+        GLuint id = 0;
+        glCreateBuffers(1, &id);
+        const GLbitfield flags =
+            (desc.usage == BufferUsage::Dynamic) ? GL_DYNAMIC_STORAGE_BIT : 0;
+        // Immutable storage (4.5): size is fixed; contents come from desc.data
+        // (may be null to allocate uninitialised — only useful for Dynamic).
+        glNamedBufferStorage(id, static_cast<GLsizeiptr>(desc.size), desc.data,
+                             flags);
+        const auto h = buffers_.insert(
+            GlBuffer{id, static_cast<GLsizeiptr>(desc.size)});
+        return handleCast<BufferTag>(h);
+    }
+
+    ShaderHandle createShader(const ShaderDesc& desc) override {
+        const GLuint program =
+            gl::compileProgram(desc.vertexSource, desc.fragmentSource);
+        if (program == 0) {
+            return ShaderHandle::invalid(); // compile/link failed; log emitted
+        }
+        return handleCast<ShaderTag>(programs_.insert(GlProgram{program}));
+    }
+
+    PipelineHandle createPipeline(const PipelineDesc& desc) override {
+        const GlProgram* prog = programs_.get(handleCast<GlProgram>(desc.shader));
+        if (prog == nullptr) {
+            LUM_LOG_ERROR("createPipeline: invalid/stale shader handle");
+            return PipelineHandle::invalid();
+        }
+
+        // Build a VAO that encodes the vertex FORMAT only (no buffer bound yet).
+        // Attributes reference binding slot 0; the buffer is attached at draw
+        // time via glVertexArrayVertexBuffer — this is the modern GL separation
+        // of format (pipeline) from data (buffer).
+        GLuint vao = 0;
+        glCreateVertexArrays(1, &vao);
+        for (const VertexAttribute& attr : desc.vertexLayout.attributes) {
+            glEnableVertexArrayAttrib(vao, attr.location);
+            glVertexArrayAttribFormat(vao, attr.location,
+                                      gl::toGlComponentCount(attr.format),
+                                      GL_FLOAT, GL_FALSE, attr.offset);
+            glVertexArrayAttribBinding(vao, attr.location, /*binding*/ 0);
+        }
+
+        const auto h = pipelines_.insert(
+            GlPipeline{vao, prog->program, gl::toGlTopology(desc.topology),
+                       static_cast<GLsizei>(desc.vertexLayout.stride)});
+        return handleCast<PipelineTag>(h);
+    }
+
+    void destroyBuffer(BufferHandle handle) override {
+        const auto h = handleCast<GlBuffer>(handle);
+        if (GlBuffer* b = buffers_.get(h)) {
+            glDeleteBuffers(1, &b->id);
+            buffers_.erase(h);
+        }
+    }
+    void destroyShader(ShaderHandle handle) override {
+        const auto h = handleCast<GlProgram>(handle);
+        if (GlProgram* p = programs_.get(h)) {
+            glDeleteProgram(p->program);
+            programs_.erase(h);
+        }
+    }
+    void destroyPipeline(PipelineHandle handle) override {
+        const auto h = handleCast<GlPipeline>(handle);
+        if (GlPipeline* p = pipelines_.get(h)) {
+            glDeleteVertexArrays(1, &p->vao);
+            pipelines_.erase(h);
+        }
+    }
+
+    // --- immediate-mode draw ------------------------------------------------
+    void bindPipeline(PipelineHandle handle) override {
+        const GlPipeline* p = pipelines_.get(handleCast<GlPipeline>(handle));
+        if (p == nullptr) {
+            LUM_LOG_ERROR("bindPipeline: invalid/stale pipeline handle");
+            return;
+        }
+        glUseProgram(p->program);
+        glBindVertexArray(p->vao);
+        currentVao_ = p->vao;
+        currentStride_ = p->stride;
+        currentTopology_ = p->topology;
+    }
+
+    void bindVertexBuffer(BufferHandle handle, std::uint32_t binding) override {
+        const GlBuffer* b = buffers_.get(handleCast<GlBuffer>(handle));
+        if (b == nullptr) {
+            LUM_LOG_ERROR("bindVertexBuffer: invalid/stale buffer handle");
+            return;
+        }
+        LUM_ASSERT(currentVao_ != 0,
+                   "bindVertexBuffer called before bindPipeline");
+        // Attach the buffer to the current VAO's binding slot with the
+        // pipeline's stride. Offset 0: attributes carry their own offsets.
+        glVertexArrayVertexBuffer(currentVao_, binding, b->id, 0, currentStride_);
+    }
+
+    void draw(std::uint32_t vertexCount, std::uint32_t firstVertex) override {
+        glDrawArrays(currentTopology_, static_cast<GLint>(firstVertex),
+                     static_cast<GLsizei>(vertexCount));
+    }
 
 private:
     void installDebugCallback() {
@@ -92,6 +236,15 @@ private:
     }
 
     platform::IWindow& window_;
+
+    core::SlotMap<GlBuffer> buffers_;
+    core::SlotMap<GlProgram> programs_;
+    core::SlotMap<GlPipeline> pipelines_;
+
+    // Current bound-pipeline state for immediate-mode draws.
+    GLuint currentVao_ = 0;
+    GLsizei currentStride_ = 0;
+    GLenum currentTopology_ = GL_TRIANGLES;
 };
 
 } // namespace

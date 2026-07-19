@@ -7,8 +7,39 @@
 // lives behind the RHI. ESC closes the window.
 
 #include "lumina/app/engine.hpp"
+#include "lumina/app/layer.hpp"
 
 #include <imgui.h>
+
+#include <memory>
+
+namespace {
+
+/// A tiny debug layer: shows frame timing and lets you edit the live clear
+/// color. It takes the Engine by reference (constructor injection) purely to
+/// reach clearColor() — the same explicit-wiring pattern the subsystems use.
+class StatsLayer final : public lumina::app::Layer {
+public:
+    explicit StatsLayer(lumina::app::Engine& engine) : engine_(engine) {}
+
+    void onUpdate(double dtSeconds) override { dt_ = dtSeconds; }
+
+    void onGui() override {
+        ImGui::Begin("Frame Stats");
+        ImGui::Text("%.1f FPS", dt_ > 0.0 ? 1.0 / dt_ : 0.0);
+        ImGui::Text("%.3f ms/frame", dt_ * 1000.0);
+        ImGui::Separator();
+        // Writes straight into the engine's live clear color -> next frame.
+        ImGui::ColorEdit3("clear color", &engine_.clearColor().r);
+        ImGui::End();
+    }
+
+private:
+    lumina::app::Engine& engine_;
+    double dt_ = 0.0;
+};
+
+} // namespace
 
 int main() {
     lumina::app::EngineConfig config;
@@ -18,21 +49,8 @@ int main() {
     config.appName = "m0_bootstrap";
 
     lumina::app::Engine engine(config);
-
-    // The GUI callback is M0's stand-in for a LayerStack: the engine owns the
-    // loop and calls this each frame to build the overlay. These are plain
-    // ImGui:: calls — backend-agnostic, no GL in sight.
-    engine.run([&engine](const lumina::app::FrameStats& stats) {
-        ImGui::Begin("Frame Stats");
-        ImGui::Text("%.1f FPS", stats.fps);
-        ImGui::Text("%.3f ms/frame", stats.dtSeconds * 1000.0);
-        ImGui::Separator();
-        // Editing this writes straight into the engine's live clear color, so
-        // the change shows up on the very next frame — a tiny proof that the
-        // full poll -> clear -> overlay -> present loop is wired correctly.
-        ImGui::ColorEdit3("clear color", &engine.clearColor().r);
-        ImGui::End();
-    });
+    engine.pushLayer(std::make_unique<StatsLayer>(engine));
+    engine.run();
 
     return 0;
 }

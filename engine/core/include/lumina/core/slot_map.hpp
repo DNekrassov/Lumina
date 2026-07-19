@@ -97,6 +97,25 @@ template <typename T> class SlotMap {
         size_ = 0;
     }
 
+    /// Invoke `fn` on every live value (skips erased/free slots). Order is
+    /// storage order, not insertion order. Handy for bulk teardown — e.g. the
+    /// GL backend sweeps its resource maps in its destructor to release any GPU
+    /// objects a caller forgot to destroy.
+    template <class F> void forEach(F&& fn) {
+        for (Slot& slot : slots_) {
+            if (slot.value) {
+                fn(*slot.value);
+            }
+        }
+    }
+    template <class F> void forEach(F&& fn) const {
+        for (const Slot& slot : slots_) {
+            if (slot.value) {
+                fn(*slot.value);
+            }
+        }
+    }
+
   private:
     struct Slot {
         std::optional<T> value;

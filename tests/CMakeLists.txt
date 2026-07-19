@@ -6,6 +6,12 @@ add_executable(core_tests core_tests.cpp)
 target_link_libraries(core_tests PRIVATE lumina_core doctest::doctest)
 add_test(NAME core_tests COMMAND core_tests)
 
+# RHI pure-logic tests (descriptor helpers, handle type-safety). No GPU/context
+# needed — the resource/draw path itself is verified via the sandbox demos.
+add_executable(rhi_tests rhi_tests.cpp)
+target_link_libraries(rhi_tests PRIVATE lumina_rhi doctest::doctest)
+add_test(NAME rhi_tests COMMAND rhi_tests)
+
 # GL-quarantine boundary check: fails if any GL header is included outside
 # engine/rhi/backends/gl/. Complements CMake target isolation (see CLAUDE.md).
 add_test(

@@ -5,6 +5,7 @@
 # That, plus the check-gl-boundary.sh grep, is the enforcement of the invariant.
 add_library(lumina_rhi_gl
     src/gl_device.cpp
+    src/gl_shader.cpp
     src/gl_debug_ui.cpp
 )
 
