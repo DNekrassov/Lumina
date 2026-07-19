@@ -1,0 +1,30 @@
+# Build output
+build/
+out/
+cmake-build-*/
+bin/
+lib/
+
+# CMake
+CMakeCache.txt
+CMakeFiles/
+cmake_install.cmake
+CTestTestfile.cmake
+compile_commands.json
+
+# Object / binary artifacts
+*.o
+*.obj
+*.a
+*.so
+*.dylib
+*.dll
+*.exe
+
+# Dependency caches (FetchContent / vcpkg)
+_deps/
+vcpkg_installed/
+
+# Editor / tooling
+.cache/
+.DS_Store
