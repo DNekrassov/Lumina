@@ -1,5 +1,7 @@
 # Runnable milestone demos. Each becomes its own executable target.
 #
+add_subdirectory(common)         # shared debug-UI helpers (header-only)
+
 add_subdirectory(m0_bootstrap)   # window + RHI clear + ImGui overlay
 add_subdirectory(m1_triangle)    # hello triangle via RHI
 add_subdirectory(m2_cube)        # spinning textured cube: camera/transform/texture/UBO

@@ -110,6 +110,28 @@ float roughnessToShininess(float roughness) {
     return 2.0f + smoothness * smoothness * 126.0f; // ~2 .. 128
 }
 
+/// Specular reflectance for a Blinn-Phong material derived from glTF's
+/// metallic/roughness pair.
+///
+/// This matters more than it looks. Blinn-Phong's specular term is ADDED on top
+/// of the diffuse, so leaving it at white means every surface gets a bright
+/// white highlight regardless of its material — and because a rough surface
+/// maps to a very low exponent, that highlight is broad enough to wash the
+/// albedo out across the whole model. Rough surfaces need LESS specular, not a
+/// wider one.
+///
+///   - dielectrics (metallic 0) reflect only ~4% at normal incidence
+///   - metals (metallic 1) tint their reflection with the base colour
+///   - the whole term fades out as roughness rises, since a fully rough surface
+///     has no coherent highlight at all
+core::vec3 specularFromPbr(core::vec3 baseColor, float metallic,
+                           float roughness) {
+    const float m = std::clamp(metallic, 0.0f, 1.0f);
+    const float smoothness = std::clamp(1.0f - roughness, 0.0f, 1.0f);
+    const core::vec3 dielectric{0.04f, 0.04f, 0.04f};
+    return core::lerp(dielectric, baseColor, m) * (smoothness * smoothness);
+}
+
 } // namespace
 
 std::optional<ModelData> loadGltf(const std::string& path) {
@@ -255,6 +277,10 @@ std::optional<ModelData> loadGltf(const std::string& path) {
                                               pbr.base_color_factor[2]};
                     materialData.shininess =
                         roughnessToShininess(pbr.roughness_factor);
+                    materialData.specularColor =
+                        specularFromPbr(materialData.baseColor,
+                                        pbr.metallic_factor,
+                                        pbr.roughness_factor);
                     if (pbr.base_color_texture.texture != nullptr &&
                         pbr.base_color_texture.texture->image != nullptr) {
                         materialData.baseColorImage = decodeGltfImage(

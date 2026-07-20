@@ -17,6 +17,7 @@
 #include "lumina/renderer/material.hpp"
 #include "lumina/renderer/mesh.hpp"
 #include "lumina/rhi/device.hpp"
+#include "sandbox/debug_gui.hpp"
 
 #include <imgui.h>
 
@@ -203,36 +204,14 @@ public:
         ImGui::SameLine();
         ImGui::Checkbox("orbit camera", &orbitCamera_);
 
-        if (ImGui::CollapsingHeader("Ambient / material",
+        if (ImGui::CollapsingHeader("Lighting",
                                     ImGuiTreeNodeFlags_DefaultOpen)) {
-            ImGui::ColorEdit3("ambient", &lights_.ambient.x);
             ImGui::SliderFloat("shininess", &shininess_, 2.0f, 128.0f);
+            // Shared panel (sandbox/common) — the point lights are animated
+            // here, so their positions are not editable.
+            sandbox::lightControls(lights_, /*editPointPositions*/ false);
         }
 
-        if (ImGui::CollapsingHeader("Directional light",
-                                    ImGuiTreeNodeFlags_DefaultOpen)) {
-            ImGui::Checkbox("enabled##dir", &lights_.directional.enabled);
-            ImGui::SliderFloat3("direction", &lights_.directional.direction.x,
-                                -1.0f, 1.0f);
-            ImGui::ColorEdit3("color##dir", &lights_.directional.color.x);
-            ImGui::SliderFloat("intensity##dir", &lights_.directional.intensity,
-                               0.0f, 3.0f);
-        }
-
-        if (ImGui::CollapsingHeader("Point lights",
-                                    ImGuiTreeNodeFlags_DefaultOpen)) {
-            for (std::size_t i = 0; i < lights_.pointLights.size(); ++i) {
-                ImGui::PushID(static_cast<int>(i));
-                ImGui::Text("point %zu", i);
-                ImGui::Checkbox("enabled", &lights_.pointLights[i].enabled);
-                ImGui::ColorEdit3("color", &lights_.pointLights[i].color.x);
-                ImGui::SliderFloat("intensity", &lights_.pointLights[i].intensity,
-                                   0.0f, 8.0f);
-                ImGui::SliderFloat("range", &lights_.pointLights[i].range, 0.5f,
-                                   20.0f);
-                ImGui::PopID();
-            }
-        }
 
         ImGui::Separator();
         ImGui::TextUnformatted("4 objects submitted to the render queue");

@@ -91,6 +91,7 @@ ModelHandle ResourceManager::loadModel(const std::string& path) {
                 ModelPart part;
                 part.mesh = uploadMesh(device, meshData);
                 part.material.baseColor = materialData.baseColor;
+                part.material.specularColor = materialData.specularColor;
                 part.material.shininess = materialData.shininess;
                 part.material.albedo =
                     materialData.baseColorImage.has_value()

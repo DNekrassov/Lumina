@@ -35,6 +35,7 @@ struct MeshData {
 /// Decoded surface parameters for one primitive.
 struct MaterialData {
     core::vec3 baseColor{1.0f, 1.0f, 1.0f};
+    core::vec3 specularColor{0.04f, 0.04f, 0.04f};
     float shininess = 32.0f;
     std::optional<ImageData> baseColorImage; ///< nullopt => use a white fallback
 };

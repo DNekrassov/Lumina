@@ -89,9 +89,13 @@ TEST_CASE("GPU uniform blocks satisfy std140 size rules") {
     CHECK(sizeof(MaterialBlock) % 16 == 0);
 
     // Exact sizes, so an accidentally added/reordered member is caught.
-    CHECK(sizeof(FrameBlock) == 64 + 16);   // mat4 + vec4
-    CHECK(sizeof(ObjectBlock) == 64 + 64);  // two mat4
+    CHECK(sizeof(FrameBlock) == 64 + 16);    // mat4 + vec4
+    CHECK(sizeof(ObjectBlock) == 64 + 64);   // two mat4
     CHECK(sizeof(MaterialBlock) == 16 + 16); // two vec4
+
+    // Both shader stages declare the Frame block, so their layouts must agree
+    // exactly or GL rejects the program with a block-mismatch error.
+    CHECK(offsetof(FrameBlock, cameraPos) == 64);
 }
 
 TEST_CASE("LightsBlock member offsets match the shader's declaration order") {
