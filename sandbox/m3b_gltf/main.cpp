@@ -37,18 +37,26 @@ namespace {
 using namespace lumina;
 using core::vec3;
 
-/// Find every model file in the assets directory. Rescanned on demand so files
-/// dropped in while the demo runs can be picked up.
+std::filesystem::path modelsDir() {
+    return std::filesystem::path(LUMINA_ASSETS_DIR) / "models";
+}
+
+/// Find every model file under the assets directory, RECURSIVELY.
+///
+/// Recursive on purpose: downloaded models almost always arrive as a folder
+/// (`cat.gltf` + `cat.bin` + `textures/`), and that structure has to be kept
+/// intact because the .gltf references its buffers and images by relative path.
+/// So you drop the whole folder in and it is found.
 std::vector<std::filesystem::path> scanModels() {
     std::vector<std::filesystem::path> found;
-    const std::filesystem::path dir =
-        std::filesystem::path(LUMINA_ASSETS_DIR) / "models";
+    const std::filesystem::path dir = modelsDir();
 
     std::error_code ec;
     if (!std::filesystem::is_directory(dir, ec)) {
         return found;
     }
-    for (const auto& entry : std::filesystem::directory_iterator(dir, ec)) {
+    for (const auto& entry :
+         std::filesystem::recursive_directory_iterator(dir, ec)) {
         if (!entry.is_regular_file(ec)) {
             continue;
         }
@@ -61,6 +69,14 @@ std::vector<std::filesystem::path> scanModels() {
     }
     std::sort(found.begin(), found.end());
     return found;
+}
+
+/// Label a model by its path relative to assets/models/, so two files both
+/// named "scene.gltf" in different folders stay distinguishable.
+std::string modelLabel(const std::filesystem::path& path) {
+    std::error_code ec;
+    const auto relative = std::filesystem::relative(path, modelsDir(), ec);
+    return ec ? path.filename().string() : relative.string();
 }
 
 class ModelLayer final : public app::Layer {
@@ -136,7 +152,7 @@ public:
         }
         for (std::size_t i = 0; i < available_.size(); ++i) {
             const bool selected = (selectedIndex_ == static_cast<int>(i));
-            const std::string label = available_[i].filename().string();
+            const std::string label = modelLabel(available_[i]);
             if (ImGui::Selectable(label.c_str(), selected)) {
                 pendingSelection_ = static_cast<int>(i);
             }

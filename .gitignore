@@ -34,5 +34,12 @@ vcpkg_installed/
 # Dear ImGui's generated window-layout file
 imgui.ini
 
+# Dropped-in models. assets/models/ is a working directory you copy third-party
+# models into — those carry their own licences and are often large, so they stay
+# local. Only the README and the self-authored sample are tracked.
+assets/models/*
+!assets/models/README.md
+!assets/models/torus.gltf
+
 # Claude Code — personal/local only (CLAUDE.md and .claude/skills/ ARE tracked)
 .claude/settings.local.json

@@ -1,8 +1,38 @@
 # Models
 
-Drop `.gltf` or `.glb` files in this directory and they appear in the
-`m3b_gltf` demo's model picker at runtime — no rebuild needed, just restart the
-demo (the directory is scanned on startup).
+Drop `.gltf`/`.glb` files — or whole model **folders** — in here and they appear
+in the `m3b_gltf` demo's picker. The scan is recursive, so the usual download
+layout works as-is:
+
+```
+assets/models/
+  my_model/
+    scene.gltf
+    scene.bin
+    textures/albedo.png
+```
+
+Copy the **entire folder**, keeping its internal structure: a `.gltf` references
+its buffers and images by *relative path*, so moving files around breaks it. The
+picker labels entries by their path relative to this directory, so two models
+both called `scene.gltf` stay distinguishable. Use "rescan directory" in the
+demo to pick up files added while it is running.
+
+Everything here except this README and `torus.gltf` is **git-ignored** —
+third-party models carry their own licences and are often large, so they stay
+local to your machine.
+
+## Common gotcha: renamed files
+
+If a model was renamed after export, the `.gltf` still points at the old names
+and loading fails. Check what it actually asks for:
+
+```sh
+python3 -c "import json;d=json.load(open('assets/models/<m>/scene.gltf'));\
+print([b.get('uri') for b in d['buffers']], [i.get('uri') for i in d.get('images',[])])"
+```
+
+Then either rename the files to match, or edit the `uri` fields in the `.gltf`.
 
 ## What's here
 
@@ -26,8 +56,14 @@ The loader (`engine/assets/src/gltf_loader.cpp`) reads a deliberate subset:
 - Base-color texture and material factors
 - Triangles only (`mode: 4`)
 
-Not yet supported: animation, skins, cameras, and the **node hierarchy** (node
-transforms are flattened to world space — the scene graph arrives in M4).
-Models using unsupported features still load; the extra data is ignored.
+- Node transforms: the hierarchy is walked and each node's **world transform is
+  baked into its vertices**. Exporters commonly put a Z-up→Y-up rotation on the
+  root node, so skipping this would render models on their side.
+
+Not yet supported: animation, skins, and cameras. Because transforms are baked
+rather than kept live, a mesh instanced by several nodes is duplicated once per
+node and nothing can be re-posed at runtime — the scene graph in M4 replaces
+this by keeping the hierarchy intact. Models using unsupported features still
+load; the extra data is ignored.
 
 Both `.gltf` (with embedded or external buffers) and binary `.glb` are accepted.

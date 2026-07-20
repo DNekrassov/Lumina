@@ -142,8 +142,37 @@ std::optional<ModelData> loadGltf(const std::string& path) {
     bool anyVertices = false;
 
     const cgltf_data& data = *document.data;
-    for (cgltf_size m = 0; m < data.meshes_count; ++m) {
-        const cgltf_mesh& mesh = data.meshes[m];
+
+    // Walk NODES, not meshes: a glTF places geometry through the node
+    // hierarchy, and exporters routinely put a root rotation there (e.g. the
+    // Z-up -> Y-up fix Sketchfab emits). Iterating meshes directly would ignore
+    // all of it and render everything at the origin in the wrong orientation.
+    //
+    // Each node's world transform is baked into its vertices here. That is a
+    // deliberate simplification for M3b — it means an instanced mesh is
+    // duplicated per node, and nothing can be re-posed at runtime. The scene
+    // graph in M4 replaces this by keeping the hierarchy live.
+    for (cgltf_size n = 0; n < data.nodes_count; ++n) {
+        const cgltf_node& node = data.nodes[n];
+        if (node.mesh == nullptr) {
+            continue; // joints, cameras, empties
+        }
+
+        // cgltf composes the full parent chain for us.
+        cgltf_float worldValues[16];
+        cgltf_node_transform_world(&node, worldValues);
+        core::mat4 world;
+        for (int c = 0; c < 4; ++c) {
+            for (int r = 0; r < 4; ++r) {
+                // Both cgltf and our mat4 are column-major, so this is a
+                // straight copy rather than a transpose.
+                world[c][r] = worldValues[c * 4 + r];
+            }
+        }
+        // Normals need the inverse-transpose, exactly as in the renderer.
+        const core::mat4 normalXform = core::normalMatrix(world);
+
+        const cgltf_mesh& mesh = *node.mesh;
         for (cgltf_size p = 0; p < mesh.primitives_count; ++p) {
             const cgltf_primitive& primitive = mesh.primitives[p];
             if (primitive.type != cgltf_primitive_type_triangles) {
@@ -168,15 +197,24 @@ std::optional<ModelData> loadGltf(const std::string& path) {
             MeshData meshData;
             meshData.vertices.reserve(positions->count);
             for (std::size_t i = 0; i < positions->count; ++i) {
-                renderer::Vertex vertex;
-                vertex.position = {posData[i * 3], posData[i * 3 + 1],
-                                   posData[i * 3 + 2]};
+                const core::vec3 localPos{posData[i * 3], posData[i * 3 + 1],
+                                          posData[i * 3 + 2]};
                 // Missing normals would leave the surface unshadable; a
                 // constant up-normal at least keeps it visible.
-                vertex.normal = (nrmData.size() >= (i + 1) * 3)
-                                    ? core::vec3{nrmData[i * 3],
-                                                 nrmData[i * 3 + 1],
-                                                 nrmData[i * 3 + 2]}
+                const core::vec3 localNormal =
+                    (nrmData.size() >= (i + 1) * 3)
+                        ? core::vec3{nrmData[i * 3], nrmData[i * 3 + 1],
+                                     nrmData[i * 3 + 2]}
+                        : core::vec3{0.0f, 1.0f, 0.0f};
+
+                renderer::Vertex vertex;
+                // Bake the node's world transform in. w=1 for a position (it is
+                // translated), w=0 for a direction (it is not).
+                vertex.position = (world * core::vec4{localPos, 1.0f}).xyz();
+                const core::vec3 worldNormal =
+                    (normalXform * core::vec4{localNormal, 0.0f}).xyz();
+                vertex.normal = (core::lengthSquared(worldNormal) > 0.0f)
+                                    ? core::normalize(worldNormal)
                                     : core::vec3{0.0f, 1.0f, 0.0f};
                 vertex.uv = (uvData.size() >= (i + 1) * 2)
                                 ? core::vec2{uvData[i * 2], uvData[i * 2 + 1]}
