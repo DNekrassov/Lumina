@@ -35,8 +35,14 @@ struct Mesh {
 };
 
 /// Upload vertex/index data and return the resulting mesh.
+///
+/// 16-bit indices halve index bandwidth and suit hand-built geometry, but cap a
+/// primitive at 65536 vertices — real loaded models routinely exceed that, hence
+/// the 32-bit overload.
 Mesh createMesh(rhi::IDevice& device, std::span<const Vertex> vertices,
                 std::span<const std::uint16_t> indices);
+Mesh createMesh(rhi::IDevice& device, std::span<const Vertex> vertices,
+                std::span<const std::uint32_t> indices);
 
 /// Release a mesh's GPU buffers and reset it to an empty state.
 void destroyMesh(rhi::IDevice& device, Mesh& mesh);

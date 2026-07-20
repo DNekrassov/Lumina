@@ -15,6 +15,7 @@ target_link_libraries(lumina_app PUBLIC
     lumina_platform
     lumina_rhi        # interfaces (IDevice/IDebugUi)
     lumina_rhi_gl     # GL implementation of the create*() factories
+    lumina_assets     # Engine owns the ResourceManager and drains its uploads
     imgui             # CORE ImGui (no GL): the run() GUI-callback contract is
                       # expressed in ImGui:: calls, so consumers get it here.
 )

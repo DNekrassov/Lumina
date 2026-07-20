@@ -86,7 +86,8 @@ std::vector<std::uint32_t> makeCheckerboard(int size, int checkPixels) {
 
 class LightingLayer final : public app::Layer {
 public:
-    void onAttach(rhi::IDevice& device) override {
+    void onAttach(app::LayerContext& context) override {
+        rhi::IDevice& device = context.device;
         renderer_.emplace(device);
 
         const auto vertices = makeCubeVertices();
@@ -147,7 +148,8 @@ public:
                        vec3{0.0f, 0.0f, 0.0f});
     }
 
-    void onRender(rhi::IDevice& device) override {
+    void onRender(app::LayerContext& context) override {
+        rhi::IDevice& device = context.device;
         const auto size = device.framebufferSize();
         if (size.height > 0) {
             camera_.setAspect(static_cast<float>(size.width) /
@@ -237,7 +239,8 @@ public:
         ImGui::End();
     }
 
-    void onDetach(rhi::IDevice& device) override {
+    void onDetach(app::LayerContext& context) override {
+        rhi::IDevice& device = context.device;
         renderer_.reset(); // releases its pipeline/shader/UBOs first
         device.destroyTexture(albedo_);
         renderer::destroyMesh(device, cube_);

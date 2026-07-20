@@ -71,6 +71,30 @@ FetchContent_Declare(doctest
     GIT_SHALLOW    TRUE
 )
 
+# ----------------------------------------------------------------------------
+# stb — single-header image decode (stb_image). Upstream publishes no releases
+# or tags, so this is pinned to an exact commit for reproducibility.
+#
+# STB_IMAGE_IMPLEMENTATION is defined in exactly ONE translation unit
+# (engine/assets/src/image_loader.cpp). Defining it twice = duplicate symbols.
+# ----------------------------------------------------------------------------
+FetchContent_Declare(stb
+    GIT_REPOSITORY https://github.com/nothings/stb.git
+    GIT_TAG        f0569113c93ad095470c54bf34a17b36646bbbb5
+)
+
+# ----------------------------------------------------------------------------
+# cgltf — single-header glTF parser. Chosen over tinygltf because it has NO
+# JSON dependency (nlohmann/json is very slow to compile) and does not decode
+# images, so stb_image above stays the single image decoder in the build.
+# The cost is walking accessors/buffer-views manually in gltf_loader.cpp.
+# ----------------------------------------------------------------------------
+FetchContent_Declare(cgltf
+    GIT_REPOSITORY https://github.com/jkuhlmann/cgltf.git
+    GIT_TAG        v1.14
+    GIT_SHALLOW    TRUE
+)
+
 FetchContent_MakeAvailable(glfw glad doctest)
 
 # glad2's CMake package (added via the FetchContent above) exposes
@@ -119,3 +143,22 @@ target_link_libraries(imgui_backends
     PUBLIC imgui   # the backends implement against core ImGui
     PRIVATE glfw   # imgui_impl_glfw.cpp needs GLFW headers
 )
+
+# ----------------------------------------------------------------------------
+# stb and cgltf are header-only with no usable build system of their own, so
+# we expose each as an INTERFACE target carrying just its include directory.
+# Both are PRIVATE deps of lumina_assets — no other module sees them.
+# ----------------------------------------------------------------------------
+FetchContent_GetProperties(stb)
+if(NOT stb_POPULATED)
+    FetchContent_Populate(stb)
+endif()
+add_library(stb INTERFACE)
+target_include_directories(stb INTERFACE ${stb_SOURCE_DIR})
+
+FetchContent_GetProperties(cgltf)
+if(NOT cgltf_POPULATED)
+    FetchContent_Populate(cgltf)
+endif()
+add_library(cgltf INTERFACE)
+target_include_directories(cgltf INTERFACE ${cgltf_SOURCE_DIR})

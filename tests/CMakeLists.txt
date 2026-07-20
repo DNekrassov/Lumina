@@ -12,6 +12,13 @@ add_executable(math_tests math_tests.cpp)
 target_link_libraries(math_tests PRIVATE lumina_core doctest::doctest)
 add_test(NAME math_tests COMMAND math_tests)
 
+# Concurrency primitives behind async asset loading. These spawn real threads,
+# so they get a timeout — a shutdown deadlock should fail the suite, not hang it.
+add_executable(concurrency_tests concurrency_tests.cpp)
+target_link_libraries(concurrency_tests PRIVATE lumina_core doctest::doctest)
+add_test(NAME concurrency_tests COMMAND concurrency_tests)
+set_tests_properties(concurrency_tests PROPERTIES TIMEOUT 30)
+
 # RHI pure-logic tests (descriptor helpers, handle type-safety). No GPU/context
 # needed — the resource/draw path itself is verified via the sandbox demos.
 add_executable(rhi_tests rhi_tests.cpp)
@@ -22,6 +29,17 @@ add_test(NAME rhi_tests COMMAND rhi_tests)
 add_executable(renderer_tests renderer_tests.cpp)
 target_link_libraries(renderer_tests PRIVATE lumina_renderer doctest::doctest)
 add_test(NAME renderer_tests COMMAND renderer_tests)
+
+# Assets: the async load path end-to-end against a MOCK IDevice, so parsing,
+# decoding, the upload budget and state transitions are all covered with no
+# window, GL context or GPU involved.
+add_executable(assets_tests assets_tests.cpp)
+target_link_libraries(assets_tests PRIVATE lumina_assets doctest::doctest)
+target_compile_definitions(assets_tests PRIVATE
+    LUMINA_ASSETS_DIR="${CMAKE_SOURCE_DIR}/assets"
+)
+add_test(NAME assets_tests COMMAND assets_tests)
+set_tests_properties(assets_tests PROPERTIES TIMEOUT 60)
 
 # GL-quarantine boundary check: fails if any GL header is included outside
 # engine/rhi/backends/gl/. Complements CMake target isolation (see CLAUDE.md).

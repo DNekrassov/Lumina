@@ -48,7 +48,8 @@ void main() {
 
 class TriangleLayer final : public app::Layer {
 public:
-    void onAttach(rhi::IDevice& device) override {
+    void onAttach(app::LayerContext& context) override {
+        rhi::IDevice& device = context.device;
         const Vertex vertices[3] = {
             {{0.0f, 0.6f}, {1.0f, 0.2f, 0.2f}},   // top    — red
             {{-0.6f, -0.6f}, {0.2f, 1.0f, 0.2f}}, // left   — green
@@ -80,7 +81,8 @@ public:
 
     void onUpdate(double dtSeconds) override { dt_ = dtSeconds; }
 
-    void onRender(rhi::IDevice& device) override {
+    void onRender(app::LayerContext& context) override {
+        rhi::IDevice& device = context.device;
         device.bindPipeline(pipeline_);
         device.bindVertexBuffer(vbo_);
         device.draw(3);
@@ -95,7 +97,8 @@ public:
         ImGui::End();
     }
 
-    void onDetach(rhi::IDevice& device) override {
+    void onDetach(app::LayerContext& context) override {
+        rhi::IDevice& device = context.device;
         device.destroyPipeline(pipeline_);
         device.destroyShader(shader_);
         device.destroyBuffer(vbo_);

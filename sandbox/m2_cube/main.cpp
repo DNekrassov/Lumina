@@ -125,7 +125,8 @@ std::vector<std::uint32_t> makeCheckerboard(int size, int checkPixels) {
 
 class CubeLayer final : public app::Layer {
 public:
-    void onAttach(rhi::IDevice& device) override {
+    void onAttach(app::LayerContext& context) override {
+        rhi::IDevice& device = context.device;
         const auto vertices = makeCubeVertices();
         const auto indices = makeCubeIndices();
         indexCount_ = static_cast<std::uint32_t>(indices.size());
@@ -194,7 +195,8 @@ public:
         orientation_ = core::normalize(step * orientation_);
     }
 
-    void onRender(rhi::IDevice& device) override {
+    void onRender(app::LayerContext& context) override {
+        rhi::IDevice& device = context.device;
         const auto size = device.framebufferSize();
         if (size.height > 0) {
             camera_.setAspect(static_cast<float>(size.width) /
@@ -227,7 +229,8 @@ public:
         ImGui::End();
     }
 
-    void onDetach(rhi::IDevice& device) override {
+    void onDetach(app::LayerContext& context) override {
+        rhi::IDevice& device = context.device;
         device.destroyPipeline(pipeline_);
         device.destroyShader(shader_);
         device.destroyTexture(textureNearest_);
