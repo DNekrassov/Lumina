@@ -18,6 +18,12 @@ picker labels entries by their path relative to this directory, so two models
 both called `scene.gltf` stay distinguishable. Use "rescan directory" in the
 demo to pick up files added while it is running.
 
+To open one straight away instead of clicking (handy for scripting):
+
+```sh
+./build/bin/m3b_gltf DamagedHelmet    # case-insensitive substring of the path
+```
+
 Everything here except this README and `torus.gltf` is **git-ignored** —
 third-party models carry their own licences and are often large, so they stay
 local to your machine.
@@ -33,6 +39,28 @@ print([b.get('uri') for b in d['buffers']], [i.get('uri') for i in d.get('images
 ```
 
 Then either rename the files to match, or edit the `uri` fields in the `.gltf`.
+
+## Khronos sample models
+
+Fetch a curated set of official glTF sample models:
+
+```sh
+tools/fetch_sample_models.sh          # downloads into assets/models/khronos/
+tools/fetch_sample_models.sh --list   # show what it would fetch
+```
+
+Pinned to an exact upstream commit, and downloaded as single-file `.glb` (which
+packs geometry and textures together, so there is nothing to keep in sync). The
+files are git-ignored — they are third-party assets under their own licences,
+so everyone fetches their own copy. Provenance is recorded in
+`khronos/SOURCE.txt`.
+
+The set covers a deliberate range: `Box` (minimum viable glTF) through
+`BoxTextured`/`Duck` (textures + a node transform), `Lantern` and
+`CesiumMilkTruck` (multi-node models whose parts are positioned by node
+transforms — these collapse into a heap if that path regresses), up to
+`DamagedHelmet` and `Avocado` (dense meshes with large textures, the best
+stress test for the async load path).
 
 ## What's here
 

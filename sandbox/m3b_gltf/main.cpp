@@ -81,6 +81,12 @@ std::string modelLabel(const std::filesystem::path& path) {
 
 class ModelLayer final : public app::Layer {
 public:
+    /// `preselect` optionally names a model to load at startup (matched as a
+    /// case-insensitive substring of the path), so the demo can be scripted:
+    ///     ./m3b_gltf DamagedHelmet
+    explicit ModelLayer(std::string preselect = {})
+        : preselect_(std::move(preselect)) {}
+
     void onAttach(app::LayerContext& context) override {
         renderer_.emplace(context.device);
         available_ = scanModels();
@@ -92,10 +98,30 @@ public:
         lights_.pointLights.push_back(renderer::PointLight{
             {2.5f, 2.0f, 2.5f}, {1.0f, 0.85f, 0.6f}, 1.4f, 12.0f});
 
-        // Auto-load the first model so a fresh clone shows something.
+        // Load the requested model, else the first one, so there is always
+        // something on screen.
         if (!available_.empty()) {
-            select(context.resources, 0);
+            select(context.resources, findPreselected());
         }
+    }
+
+    /// Index of the first model matching `preselect_`, or 0 if none matches.
+    int findPreselected() const {
+        if (preselect_.empty()) {
+            return 0;
+        }
+        std::string needle = preselect_;
+        std::transform(needle.begin(), needle.end(), needle.begin(),
+                       [](unsigned char c) { return std::tolower(c); });
+        for (std::size_t i = 0; i < available_.size(); ++i) {
+            std::string haystack = available_[i].string();
+            std::transform(haystack.begin(), haystack.end(), haystack.begin(),
+                           [](unsigned char c) { return std::tolower(c); });
+            if (haystack.find(needle) != std::string::npos) {
+                return static_cast<int>(i);
+            }
+        }
+        return 0;
     }
 
     void onUpdate(double dtSeconds) override {
@@ -224,6 +250,7 @@ private:
     std::size_t pendingLoads_ = 0;
     std::size_t pendingUploads_ = 0;
 
+    std::string preselect_;
     float angle_ = 0.6f;
     bool paused_ = false;
     double dt_ = 0.0;
@@ -231,15 +258,18 @@ private:
 
 } // namespace
 
-int main() {
+int main(int argc, char** argv) {
     lumina::app::EngineConfig config;
     config.window.width = 1280;
     config.window.height = 720;
     config.window.title = "Lumina — M3b Async glTF";
     config.appName = "m3b_gltf";
 
+    // Optional: name a model to open at startup, e.g. `m3b_gltf DamagedHelmet`.
+    const std::string preselect = (argc > 1) ? argv[1] : std::string{};
+
     lumina::app::Engine engine(config);
-    engine.pushLayer(std::make_unique<ModelLayer>());
+    engine.pushLayer(std::make_unique<ModelLayer>(preselect));
     engine.run();
     return 0;
 }
