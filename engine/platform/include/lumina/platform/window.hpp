@@ -14,6 +14,9 @@ struct WindowDesc {
     int glMajor = 4;
     int glMinor = 5;
     bool vsync = true;
+    /// Depth-buffer precision for the default framebuffer. 3D rendering needs
+    /// one for depth testing; 24 bits is the standard choice.
+    int depthBits = 24;
 };
 
 /// Framebuffer size in pixels (may differ from window size under HiDPI). The

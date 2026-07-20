@@ -26,11 +26,19 @@ struct GlBuffer {
 struct GlProgram {
     GLuint program = 0;
 };
+struct GlTexture {
+    GLuint id = 0;
+    int width = 0;
+    int height = 0;
+};
 struct GlPipeline {
     GLuint vao = 0;
     GLuint program = 0;
     GLenum topology = GL_TRIANGLES;
     GLsizei stride = 0;
+    bool depthTest = true;
+    bool depthWrite = true;
+    CullMode cullMode = CullMode::Back;
 };
 
 /// Reinterpret a handle from one phantom tag to another. Handle<T> is just
@@ -89,6 +97,7 @@ public:
         pipelines_.forEach([](GlPipeline& p) { glDeleteVertexArrays(1, &p.vao); });
         programs_.forEach([](GlProgram& p) { glDeleteProgram(p.program); });
         buffers_.forEach([](GlBuffer& b) { glDeleteBuffers(1, &b.id); });
+        textures_.forEach([](GlTexture& t) { glDeleteTextures(1, &t.id); });
     }
 
     // --- frame ops ----------------------------------------------------------
@@ -105,6 +114,11 @@ public:
 
     void present() override { window_.swapBuffers(); }
 
+    Extent2D framebufferSize() const override {
+        const auto size = window_.framebufferSize();
+        return Extent2D{size.width, size.height};
+    }
+
     // --- resource creation --------------------------------------------------
     BufferHandle createBuffer(const BufferDesc& desc) override {
         GLuint id = 0;
@@ -118,6 +132,45 @@ public:
         const auto h = buffers_.insert(
             GlBuffer{id, static_cast<GLsizeiptr>(desc.size)});
         return handleCast<BufferTag>(h);
+    }
+
+    TextureHandle createTexture(const TextureDesc& desc) override {
+        GLuint id = 0;
+        glCreateTextures(GL_TEXTURE_2D, 1, &id);
+
+        // Immutable storage: dimensions/format fixed for the texture's life
+        // (1 mip level for now — mipmaps arrive with real assets in M3).
+        glTextureStorage2D(id, 1, gl::toGlInternalFormat(desc.format),
+                           desc.width, desc.height);
+
+        if (desc.data != nullptr) {
+            glTextureSubImage2D(id, 0, 0, 0, desc.width, desc.height,
+                                gl::toGlPixelFormat(desc.format),
+                                GL_UNSIGNED_BYTE, desc.data);
+        }
+
+        const GLint filter = gl::toGlFilter(desc.filter);
+        const GLint wrap = gl::toGlWrap(desc.wrap);
+        glTextureParameteri(id, GL_TEXTURE_MIN_FILTER, filter);
+        glTextureParameteri(id, GL_TEXTURE_MAG_FILTER, filter);
+        glTextureParameteri(id, GL_TEXTURE_WRAP_S, wrap);
+        glTextureParameteri(id, GL_TEXTURE_WRAP_T, wrap);
+
+        const auto h = textures_.insert(GlTexture{id, desc.width, desc.height});
+        return handleCast<TextureTag>(h);
+    }
+
+    void updateBuffer(BufferHandle handle, const void* data, std::size_t size,
+                      std::size_t offset) override {
+        const GlBuffer* b = buffers_.get(handleCast<GlBuffer>(handle));
+        if (b == nullptr) {
+            LUM_LOG_ERROR("updateBuffer: invalid/stale buffer handle");
+            return;
+        }
+        // Requires the buffer to have been created with BufferUsage::Dynamic,
+        // otherwise its immutable storage has no GL_DYNAMIC_STORAGE_BIT.
+        glNamedBufferSubData(b->id, static_cast<GLintptr>(offset),
+                             static_cast<GLsizeiptr>(size), data);
     }
 
     ShaderHandle createShader(const ShaderDesc& desc) override {
@@ -152,7 +205,8 @@ public:
 
         const auto h = pipelines_.insert(
             GlPipeline{vao, prog->program, gl::toGlTopology(desc.topology),
-                       static_cast<GLsizei>(desc.vertexLayout.stride)});
+                       static_cast<GLsizei>(desc.vertexLayout.stride),
+                       desc.depthTest, desc.depthWrite, desc.cullMode});
         return handleCast<PipelineTag>(h);
     }
 
@@ -177,6 +231,13 @@ public:
             pipelines_.erase(h);
         }
     }
+    void destroyTexture(TextureHandle handle) override {
+        const auto h = handleCast<GlTexture>(handle);
+        if (GlTexture* t = textures_.get(h)) {
+            glDeleteTextures(1, &t->id);
+            textures_.erase(h);
+        }
+    }
 
     // --- immediate-mode draw ------------------------------------------------
     void bindPipeline(PipelineHandle handle) override {
@@ -190,6 +251,23 @@ public:
         currentVao_ = p->vao;
         currentStride_ = p->stride;
         currentTopology_ = p->topology;
+
+        // Fixed-function state travels with the pipeline, so binding one fully
+        // determines how its draws behave — no leftover state from a previous
+        // pipeline (or from ImGui's overlay pass) can leak in.
+        if (p->depthTest) {
+            glEnable(GL_DEPTH_TEST);
+        } else {
+            glDisable(GL_DEPTH_TEST);
+        }
+        glDepthMask(p->depthWrite ? GL_TRUE : GL_FALSE);
+
+        if (p->cullMode == CullMode::None) {
+            glDisable(GL_CULL_FACE);
+        } else {
+            glEnable(GL_CULL_FACE);
+            glCullFace(p->cullMode == CullMode::Back ? GL_BACK : GL_FRONT);
+        }
     }
 
     void bindVertexBuffer(BufferHandle handle, std::uint32_t binding) override {
@@ -205,9 +283,52 @@ public:
         glVertexArrayVertexBuffer(currentVao_, binding, b->id, 0, currentStride_);
     }
 
+    void bindIndexBuffer(BufferHandle handle, IndexType type) override {
+        const GlBuffer* b = buffers_.get(handleCast<GlBuffer>(handle));
+        if (b == nullptr) {
+            LUM_LOG_ERROR("bindIndexBuffer: invalid/stale buffer handle");
+            return;
+        }
+        LUM_ASSERT(currentVao_ != 0,
+                   "bindIndexBuffer called before bindPipeline");
+        // The element buffer is VAO state, so it attaches to the current VAO.
+        glVertexArrayElementBuffer(currentVao_, b->id);
+        currentIndexType_ = gl::toGlIndexType(type);
+        currentIndexSize_ = gl::indexTypeSize(type);
+    }
+
+    void bindUniformBuffer(BufferHandle handle, std::uint32_t slot) override {
+        const GlBuffer* b = buffers_.get(handleCast<GlBuffer>(handle));
+        if (b == nullptr) {
+            LUM_LOG_ERROR("bindUniformBuffer: invalid/stale buffer handle");
+            return;
+        }
+        glBindBufferBase(GL_UNIFORM_BUFFER, slot, b->id);
+    }
+
+    void bindTexture(TextureHandle handle, std::uint32_t slot) override {
+        const GlTexture* t = textures_.get(handleCast<GlTexture>(handle));
+        if (t == nullptr) {
+            LUM_LOG_ERROR("bindTexture: invalid/stale texture handle");
+            return;
+        }
+        glBindTextureUnit(slot, t->id);
+    }
+
     void draw(std::uint32_t vertexCount, std::uint32_t firstVertex) override {
         glDrawArrays(currentTopology_, static_cast<GLint>(firstVertex),
                      static_cast<GLsizei>(vertexCount));
+    }
+
+    void drawIndexed(std::uint32_t indexCount,
+                     std::uint32_t firstIndex) override {
+        // The last argument is a BYTE OFFSET into the element buffer, not an
+        // index count — hence the multiply by the index width.
+        const auto byteOffset =
+            static_cast<std::uintptr_t>(firstIndex) * currentIndexSize_;
+        glDrawElements(currentTopology_, static_cast<GLsizei>(indexCount),
+                       currentIndexType_,
+                       reinterpret_cast<const void*>(byteOffset));
     }
 
 private:
@@ -240,11 +361,14 @@ private:
     core::SlotMap<GlBuffer> buffers_;
     core::SlotMap<GlProgram> programs_;
     core::SlotMap<GlPipeline> pipelines_;
+    core::SlotMap<GlTexture> textures_;
 
     // Current bound-pipeline state for immediate-mode draws.
     GLuint currentVao_ = 0;
     GLsizei currentStride_ = 0;
     GLenum currentTopology_ = GL_TRIANGLES;
+    GLenum currentIndexType_ = GL_UNSIGNED_INT;
+    std::size_t currentIndexSize_ = sizeof(std::uint32_t);
 };
 
 } // namespace

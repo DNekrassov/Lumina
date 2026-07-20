@@ -36,6 +36,10 @@ GlfwWindow::GlfwWindow(const WindowDesc& desc) {
     // surface GL errors as logs. Cheap at this scope; can be gated to debug
     // builds later if the overhead ever matters.
     glfwWindowHint(GLFW_OPENGL_DEBUG_CONTEXT, GLFW_TRUE);
+    // Ask explicitly for a depth buffer rather than relying on GLFW's default —
+    // without one, depth testing silently does nothing and 3D geometry draws in
+    // submission order.
+    glfwWindowHint(GLFW_DEPTH_BITS, desc.depthBits);
 
     window_ = glfwCreateWindow(desc.width, desc.height, desc.title.c_str(),
                                /*monitor*/ nullptr, /*share*/ nullptr);

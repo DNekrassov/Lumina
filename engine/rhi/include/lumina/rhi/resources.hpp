@@ -17,6 +17,7 @@ namespace lumina::rhi {
 using BufferHandle = core::Handle<struct BufferTag>;
 using ShaderHandle = core::Handle<struct ShaderTag>;
 using PipelineHandle = core::Handle<struct PipelineTag>;
+using TextureHandle = core::Handle<struct TextureTag>;
 
 /// How a buffer's storage is used. Maps to immutable-storage flags in the GL
 /// backend: Static = upload once (flags 0); Dynamic = CPU may respecify later
@@ -44,6 +45,24 @@ constexpr std::size_t vertexFormatSize(VertexFormat format) {
 
 /// Primitive assembly mode for a draw.
 enum class PrimitiveTopology { Triangles, TriangleStrip, Lines, Points };
+
+/// Width of the values in an index buffer. UInt16 halves index bandwidth and is
+/// plenty for meshes under 65536 vertices.
+enum class IndexType { UInt16, UInt32 };
+
+/// Which triangle facing gets discarded before rasterization. Back-face culling
+/// roughly halves fragment work on closed geometry like a cube.
+enum class CullMode { None, Back, Front };
+
+/// Pixel layout of a texture's data.
+enum class TextureFormat { RGBA8, RGB8, R8 };
+
+/// Sampling filter used when a texel does not map 1:1 to a pixel.
+/// Nearest gives crisp blocks (good for a checkerboard), Linear smooths.
+enum class TextureFilter { Nearest, Linear };
+
+/// Behaviour for texture coordinates outside [0, 1].
+enum class TextureWrap { Repeat, ClampToEdge, MirroredRepeat };
 
 /// Describes a GPU buffer to create. `data` (if non-null) provides the initial
 /// `size` bytes of contents.
@@ -77,13 +96,31 @@ struct ShaderDesc {
     std::string fragmentSource;
 };
 
-/// Immutable draw-state bundle: which shader, the vertex input layout, and the
-/// primitive topology. (Blend/depth/raster state join this when the renderer
-/// needs them.)
+/// Describes a 2D texture. `data` (if non-null) supplies width*height texels in
+/// `format`; pass null to allocate storage without uploading yet.
+struct TextureDesc {
+    int width = 0;
+    int height = 0;
+    TextureFormat format = TextureFormat::RGBA8;
+    const void* data = nullptr;
+    TextureFilter filter = TextureFilter::Linear;
+    TextureWrap wrap = TextureWrap::Repeat;
+};
+
+/// Immutable draw-state bundle: which shader, the vertex input layout, the
+/// primitive topology, and the fixed-function state applied when it is bound.
+///
+/// Depth testing is what makes 3D geometry occlude correctly — without it,
+/// triangles simply paint in submission order and a cube's back faces can cover
+/// its front ones.
 struct PipelineDesc {
     ShaderHandle shader;
     VertexLayout vertexLayout;
     PrimitiveTopology topology = PrimitiveTopology::Triangles;
+
+    bool depthTest = true;  ///< reject fragments behind what's already drawn
+    bool depthWrite = true; ///< record this fragment's depth for later tests
+    CullMode cullMode = CullMode::Back;
 };
 
 } // namespace lumina::rhi

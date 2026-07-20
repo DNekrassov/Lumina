@@ -36,6 +36,11 @@ public:
     /// Present the completed frame (swaps the window's buffers).
     virtual void present() = 0;
 
+    /// Current framebuffer size in pixels. Exposed here so render code (e.g. a
+    /// layer computing a projection aspect ratio) can size itself without the
+    /// window being leaked above the RHI.
+    virtual Extent2D framebufferSize() const = 0;
+
     // --- Resource creation: descriptors in, handles out ---------------------
     // The returned handle indexes a backend-owned slot-map. An invalid handle
     // means creation failed (e.g. a shader that would not compile) — the info
@@ -44,10 +49,17 @@ public:
     virtual BufferHandle createBuffer(const BufferDesc& desc) = 0;
     virtual ShaderHandle createShader(const ShaderDesc& desc) = 0;
     virtual PipelineHandle createPipeline(const PipelineDesc& desc) = 0;
+    virtual TextureHandle createTexture(const TextureDesc& desc) = 0;
 
     virtual void destroyBuffer(BufferHandle handle) = 0;
     virtual void destroyShader(ShaderHandle handle) = 0;
     virtual void destroyPipeline(PipelineHandle handle) = 0;
+    virtual void destroyTexture(TextureHandle handle) = 0;
+
+    /// Respecify part of a buffer's contents. Requires BufferUsage::Dynamic.
+    /// Used every frame to push updated uniforms (e.g. the view-projection).
+    virtual void updateBuffer(BufferHandle handle, const void* data,
+                              std::size_t size, std::size_t offset = 0) = 0;
 
     // --- Immediate-mode draw ------------------------------------------------
     // Thin bind/draw primitives. Sorting/batching is a renderer-layer concern
@@ -60,10 +72,27 @@ public:
     virtual void bindVertexBuffer(BufferHandle handle,
                                   std::uint32_t binding = 0) = 0;
 
+    /// Bind an index buffer for subsequent drawIndexed calls.
+    virtual void bindIndexBuffer(BufferHandle handle, IndexType type) = 0;
+
+    /// Bind a buffer as a uniform block at `slot`, matching the shader's
+    /// `layout(std140, binding = slot) uniform ...`.
+    virtual void bindUniformBuffer(BufferHandle handle,
+                                   std::uint32_t slot = 0) = 0;
+
+    /// Bind a texture to a sampler unit, matching the shader's
+    /// `layout(binding = slot) uniform sampler2D ...`.
+    virtual void bindTexture(TextureHandle handle, std::uint32_t slot = 0) = 0;
+
     /// Draw `vertexCount` vertices from the bound buffer, starting at
     /// `firstVertex`, using the current pipeline's topology.
     virtual void draw(std::uint32_t vertexCount,
                       std::uint32_t firstVertex = 0) = 0;
+
+    /// Draw using the bound index buffer — lets vertices be reused across
+    /// triangles instead of duplicated per triangle.
+    virtual void drawIndexed(std::uint32_t indexCount,
+                             std::uint32_t firstIndex = 0) = 0;
 };
 
 /// Construct the OpenGL 4.5 backend for `window`. The device loads GL through

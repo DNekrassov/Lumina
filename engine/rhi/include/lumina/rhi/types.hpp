@@ -13,4 +13,12 @@ struct Rgba {
     float a = 1.0f;
 };
 
+/// A 2D size in pixels. Defined here (rather than reusing platform's
+/// FramebufferSize) so the RHI's public API is self-contained and does not drag
+/// a platform header into every consumer.
+struct Extent2D {
+    int width = 0;
+    int height = 0;
+};
+
 } // namespace lumina::rhi
