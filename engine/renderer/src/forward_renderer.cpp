@@ -4,7 +4,11 @@
 #include "lumina/core/log.hpp"
 
 #include <cstddef>
+#include <fstream>
+#include <optional>
+#include <sstream>
 #include <string>
+#include <utility>
 
 namespace lumina::renderer {
 
@@ -116,17 +120,57 @@ std::string buildFragmentSource() {
            std::to_string(LightSet::kMaxPointLights) + "\n" + kFragmentBody;
 }
 
+/// Read a whole file, or return nullopt if it cannot be opened.
+std::optional<std::string> readFile(const std::string& path) {
+    std::ifstream in(path, std::ios::binary);
+    if (!in) {
+        return std::nullopt;
+    }
+    std::ostringstream buffer;
+    buffer << in.rdbuf();
+    return buffer.str();
+}
+
+/// Insert the engine-owned defines immediately after the `#version` line.
+///
+/// GLSL requires #version to come first, so the defines cannot simply be
+/// prepended. Injecting them here keeps MAX_POINT_LIGHTS a single source of
+/// truth in C++ — a shader file that hard-coded it could silently drift from
+/// the uniform block the CPU actually uploads.
+std::string injectDefines(std::string source) {
+    const std::string defines =
+        "#define MAX_POINT_LIGHTS " + std::to_string(LightSet::kMaxPointLights) +
+        "\n";
+
+    const auto versionPos = source.find("#version");
+    if (versionPos == std::string::npos) {
+        return defines + source; // no #version: prepend and let GL complain
+    }
+    const auto lineEnd = source.find('\n', versionPos);
+    if (lineEnd == std::string::npos) {
+        return source + "\n" + defines;
+    }
+    source.insert(lineEnd + 1, defines);
+    return source;
+}
+
 core::vec4 toVec4(core::vec3 v, float w) { return core::vec4{v, w}; }
 
 } // namespace
 
-ForwardRenderer::ForwardRenderer(rhi::IDevice& device) : device_(device) {
-    standardShader_ = device_.createShader({kVertexSrc, buildFragmentSource()});
-    LUM_VERIFY(standardShader_.isValid(),
-               "standard lit shader failed to compile/link");
+bool ForwardRenderer::buildPipeline(const std::string& vertexSource,
+                                    const std::string& fragmentSource) {
+    // Build into LOCALS first. Nothing is swapped in until both the shader and
+    // the pipeline succeed, so a failed hot-reload leaves the running frame
+    // untouched instead of dropping to a black screen.
+    const rhi::ShaderHandle shader =
+        device_.createShader({vertexSource, fragmentSource});
+    if (!shader.isValid()) {
+        return false;
+    }
 
     rhi::PipelineDesc pd;
-    pd.shader = standardShader_;
+    pd.shader = shader;
     pd.topology = rhi::PrimitiveTopology::Triangles;
     pd.depthTest = true;
     pd.depthWrite = true;
@@ -137,8 +181,87 @@ ForwardRenderer::ForwardRenderer(rhi::IDevice& device) : device_(device) {
         {1, rhi::VertexFormat::Float3, offsetof(Vertex, normal)},
         {2, rhi::VertexFormat::Float2, offsetof(Vertex, uv)},
     };
-    standardPipeline_ = device_.createPipeline(pd);
-    LUM_VERIFY(standardPipeline_.isValid(), "standard pipeline creation failed");
+    const rhi::PipelineHandle pipeline = device_.createPipeline(pd);
+    if (!pipeline.isValid()) {
+        device_.destroyShader(shader);
+        return false;
+    }
+
+    // Success: release the old pair and adopt the new one.
+    if (standardPipeline_.isValid()) {
+        device_.destroyPipeline(standardPipeline_);
+    }
+    if (standardShader_.isValid()) {
+        device_.destroyShader(standardShader_);
+    }
+    standardShader_ = shader;
+    standardPipeline_ = pipeline;
+    return true;
+}
+
+void ForwardRenderer::reloadShaders() {
+    if (shaderPaths_.empty()) {
+        return;
+    }
+
+    const auto vertexSource = readFile(shaderPaths_.vertex);
+    const auto fragmentSource = readFile(shaderPaths_.fragment);
+    if (!vertexSource || !fragmentSource) {
+        reloadStatus_.state = ShaderReloadStatus::State::Failed;
+        reloadStatus_.message = "could not read shader file";
+        LUM_LOG_ERROR("shader reload: cannot read {} / {}", shaderPaths_.vertex,
+                      shaderPaths_.fragment);
+        return;
+    }
+
+    if (buildPipeline(injectDefines(*vertexSource),
+                      injectDefines(*fragmentSource))) {
+        ++reloadStatus_.reloadCount;
+        reloadStatus_.state = ShaderReloadStatus::State::Ok;
+        reloadStatus_.message = "reloaded";
+        LUM_LOG_INFO("shaders reloaded ({})", reloadStatus_.reloadCount);
+    } else {
+        reloadStatus_.state = ShaderReloadStatus::State::Failed;
+        // The GLSL compiler's message goes to the log via the RHI; the HUD just
+        // needs to say "it broke, and you are looking at the last good one".
+        reloadStatus_.message = "compile failed - see console (previous shader still active)";
+        LUM_LOG_WARN("shader reload failed; keeping the previous shader");
+    }
+}
+
+ForwardRenderer::ForwardRenderer(rhi::IDevice& device, ShaderPaths paths)
+    : device_(device), shaderPaths_(std::move(paths)) {
+    bool built = false;
+
+    if (!shaderPaths_.empty()) {
+        const auto vertexSource = readFile(shaderPaths_.vertex);
+        const auto fragmentSource = readFile(shaderPaths_.fragment);
+        if (vertexSource && fragmentSource) {
+            built = buildPipeline(injectDefines(*vertexSource),
+                                  injectDefines(*fragmentSource));
+            if (built) {
+                reloadStatus_.state = ShaderReloadStatus::State::Ok;
+                reloadStatus_.message = "loaded from disk";
+                shaderWatcher_.watch(shaderPaths_.vertex);
+                shaderWatcher_.watch(shaderPaths_.fragment);
+                LUM_LOG_INFO("watching shaders: {} , {}", shaderPaths_.vertex,
+                             shaderPaths_.fragment);
+            }
+        }
+        if (!built) {
+            // Falling back keeps the engine usable when the files are missing
+            // or broken at startup, rather than refusing to run.
+            LUM_LOG_WARN("shader files unusable; falling back to embedded sources");
+            shaderPaths_ = ShaderPaths{};
+        }
+    }
+
+    if (!built) {
+        built = buildPipeline(kVertexSrc, buildFragmentSource());
+        reloadStatus_.state = ShaderReloadStatus::State::Embedded;
+        reloadStatus_.message = "using embedded shaders";
+    }
+    LUM_VERIFY(built, "standard lit shader failed to compile/link");
 
     // All four blocks are Dynamic: every one is respecified at least once a
     // frame (Object/Material once per draw).
@@ -168,6 +291,12 @@ ForwardRenderer::~ForwardRenderer() {
 
 void ForwardRenderer::begin(const Camera& camera, const LightSet& lights) {
     queue_.clear();
+
+    // Hot-reload check. The watcher throttles itself, so this is a couple of
+    // stat() calls a few times a second — nothing next to a frame of rendering.
+    if (!shaderPaths_.empty() && !shaderWatcher_.poll().empty()) {
+        reloadShaders();
+    }
 
     // --- per-frame block ---
     const gpu::FrameBlock frame{camera.viewProjection(),

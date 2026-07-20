@@ -2,6 +2,7 @@
 
 #include "lumina/core/math/math.hpp"
 #include "lumina/renderer/mesh.hpp"
+#include "lumina/scene/transform.hpp"
 
 #include <cstdint>
 #include <optional>
@@ -40,9 +41,23 @@ struct MaterialData {
     std::optional<ImageData> baseColorImage; ///< nullopt => use a white fallback
 };
 
+/// One node of the source file's hierarchy.
+///
+/// Recording this — rather than pre-multiplying each node's world matrix into
+/// its vertices, as M3b did — is what lets a loaded model become a real Node
+/// subtree that can be re-posed at runtime.
+struct ModelNodeData {
+    std::string name;
+    scene::Transform local;
+    int parent = -1;                   ///< index into ModelData::nodes, -1 = root
+    std::vector<int> partIndices;      ///< primitives this node draws
+    core::mat4 world;                  ///< accumulated, for flat consumers
+};
+
 /// A fully decoded model, CPU-side.
 struct ModelData {
     std::vector<std::pair<MeshData, MaterialData>> parts;
+    std::vector<ModelNodeData> nodes;
     core::vec3 boundsMin{0.0f, 0.0f, 0.0f};
     core::vec3 boundsMax{0.0f, 0.0f, 0.0f};
 };

@@ -47,3 +47,9 @@ add_test(
     NAME gl_boundary
     COMMAND bash ${CMAKE_SOURCE_DIR}/scripts/check-gl-boundary.sh
 )
+
+# Scene graph: transform composition, dirty propagation, reparenting, and the
+# collect() traversal. Pure value logic — no GPU needed.
+add_executable(scene_tests scene_tests.cpp)
+target_link_libraries(scene_tests PRIVATE lumina_scene doctest::doctest)
+add_test(NAME scene_tests COMMAND scene_tests)

@@ -183,6 +183,51 @@ TEST_CASE("the full async path takes a real glTF file to Ready") {
     CHECK(device.buffersDestroyed >= 2);
 }
 
+TEST_CASE("the loaded node tree agrees with each part's world transform") {
+    // Transforms are no longer baked into vertices: the hierarchy is preserved
+    // and each part records its node's accumulated matrix for flat consumers.
+    // Walking the tree by hand must reproduce that matrix, or the scene path and
+    // the flat path would disagree about where geometry belongs.
+    MockDevice device;
+    assets::ResourceManager resources;
+
+    const auto handle = resources.loadModel(sampleModelPath());
+    REQUIRE(waitForUpload(resources));
+    resources.drainUploads(device, 1000.0);
+
+    const assets::Model* model = resources.model(handle);
+    REQUIRE(model != nullptr);
+    REQUIRE_FALSE(model->nodes.empty());
+
+    for (std::size_t i = 0; i < model->nodes.size(); ++i) {
+        const assets::ModelNode& node = model->nodes[i];
+
+        // Accumulate this node's chain up to the root.
+        lumina::core::mat4 expected = node.local.localMatrix();
+        for (int p = node.parent; p >= 0;) {
+            const assets::ModelNode& ancestor =
+                model->nodes[static_cast<std::size_t>(p)];
+            expected = ancestor.local.localMatrix() * expected;
+            p = ancestor.parent;
+        }
+
+        for (int partIndex : node.partIndices) {
+            REQUIRE(partIndex >= 0);
+            REQUIRE(partIndex < static_cast<int>(model->parts.size()));
+            const auto& recorded =
+                model->parts[static_cast<std::size_t>(partIndex)].worldTransform;
+            for (int c = 0; c < 4; ++c) {
+                for (int r = 0; r < 4; ++r) {
+                    CHECK(recorded[c][r] ==
+                          doctest::Approx(expected[c][r]).epsilon(1e-3));
+                }
+            }
+        }
+    }
+
+    resources.destroyAll(device);
+}
+
 TEST_CASE("a missing file resolves to Failed, not a crash or a hang") {
     MockDevice device;
     assets::ResourceManager resources;

@@ -4,6 +4,7 @@
 #include "lumina/core/math/math.hpp"
 #include "lumina/renderer/material.hpp"
 #include "lumina/renderer/mesh.hpp"
+#include "lumina/scene/transform.hpp"
 
 #include <string>
 #include <vector>
@@ -28,11 +29,29 @@ enum class AssetState {
 struct ModelPart {
     renderer::Mesh mesh;
     renderer::Material material;
+
+    /// The accumulated transform of the node that draws this part.
+    ///
+    /// Vertices are stored in their authored LOCAL space (the hierarchy is
+    /// preserved, not baked in), so a consumer with no scene graph must apply
+    /// this to place the part correctly. Scene consumers ignore it and use the
+    /// node tree below instead.
+    core::mat4 worldTransform;
+};
+
+/// One node of the source file's hierarchy, preserved so a model can be
+/// instantiated as a real, re-posable scene subtree.
+struct ModelNode {
+    std::string name;
+    scene::Transform local;
+    int parent = -1;              ///< index into Model::nodes, -1 = root
+    std::vector<int> partIndices; ///< indices into Model::parts
 };
 
 /// A loaded model, ready to submit to the ForwardRenderer.
 struct Model {
     std::vector<ModelPart> parts;
+    std::vector<ModelNode> nodes;
 
     /// Axis-aligned bounds in model space, used to frame the camera on load.
     core::vec3 boundsMin{0.0f, 0.0f, 0.0f};

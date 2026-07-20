@@ -99,6 +99,27 @@ ModelHandle ResourceManager::loadModel(const std::string& path) {
                         : whiteTexture(device);
                 asset->model.parts.push_back(part);
             }
+
+            // Carry the hierarchy across, and stamp each part with the world
+            // transform of the node that draws it (for consumers without a
+            // scene graph).
+            for (const ModelNodeData& nodeData : decoded->nodes) {
+                ModelNode node;
+                node.name = nodeData.name;
+                node.local = nodeData.local;
+                node.parent = nodeData.parent;
+                node.partIndices = nodeData.partIndices;
+                asset->model.nodes.push_back(std::move(node));
+
+                for (int partIndex : nodeData.partIndices) {
+                    if (partIndex >= 0 &&
+                        partIndex <
+                            static_cast<int>(asset->model.parts.size())) {
+                        asset->model.parts[static_cast<std::size_t>(partIndex)]
+                            .worldTransform = nodeData.world;
+                    }
+                }
+            }
             asset->model.boundsMin = decoded->boundsMin;
             asset->model.boundsMax = decoded->boundsMax;
             asset->state = AssetState::Ready;

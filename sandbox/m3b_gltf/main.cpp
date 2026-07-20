@@ -214,7 +214,7 @@ public:
             if (overrideShininess_) {
                 material.shininess = shininess_;
             }
-            renderer_->submit(part.mesh, material, transform);
+            renderer_->submit(part.mesh, material, transform * part.worldTransform);
         }
         renderer_->end();
     }

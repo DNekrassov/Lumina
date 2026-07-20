@@ -170,17 +170,25 @@ std::optional<ModelData> loadGltf(const std::string& path) {
     // Z-up -> Y-up fix Sketchfab emits). Iterating meshes directly would ignore
     // all of it and render everything at the origin in the wrong orientation.
     //
-    // Each node's world transform is baked into its vertices here. That is a
-    // deliberate simplification for M3b — it means an instanced mesh is
-    // duplicated per node, and nothing can be re-posed at runtime. The scene
-    // graph in M4 replaces this by keeping the hierarchy live.
+    // The hierarchy is RECORDED, not baked into vertices: vertices keep their
+    // authored local coordinates and each node's transform is kept alongside,
+    // so the model can become a real scene subtree that is re-posable at
+    // runtime. `world` is also accumulated per node for consumers that just
+    // want a flat list of parts.
+    model.nodes.reserve(data.nodes_count);
     for (cgltf_size n = 0; n < data.nodes_count; ++n) {
         const cgltf_node& node = data.nodes[n];
-        if (node.mesh == nullptr) {
-            continue; // joints, cameras, empties
-        }
 
-        // cgltf composes the full parent chain for us.
+        ModelNodeData nodeData;
+        nodeData.name = node.name ? node.name : "";
+        nodeData.parent =
+            node.parent ? static_cast<int>(cgltf_node_index(&data, node.parent))
+                        : -1;
+
+        // Local TRS, then the accumulated world matrix for flat consumers.
+        cgltf_float localValues[16];
+        cgltf_node_transform_local(&node, localValues);
+        core::mat4 localMatrix;
         cgltf_float worldValues[16];
         cgltf_node_transform_world(&node, worldValues);
         core::mat4 world;
@@ -188,10 +196,20 @@ std::optional<ModelData> loadGltf(const std::string& path) {
             for (int r = 0; r < 4; ++r) {
                 // Both cgltf and our mat4 are column-major, so this is a
                 // straight copy rather than a transpose.
+                localMatrix[c][r] = localValues[c * 4 + r];
                 world[c][r] = worldValues[c * 4 + r];
             }
         }
-        // Normals need the inverse-transpose, exactly as in the renderer.
+        nodeData.local = scene::Transform::fromMatrix(localMatrix);
+        nodeData.world = world;
+        model.nodes.push_back(std::move(nodeData));
+
+        if (node.mesh == nullptr) {
+            continue; // joints, cameras, empties: kept as nodes, draw nothing
+        }
+
+        // Bounds are still computed in world space, so camera framing works
+        // without instantiating the model first.
         const core::mat4 normalXform = core::normalMatrix(world);
 
         const cgltf_mesh& mesh = *node.mesh;
@@ -230,25 +248,27 @@ std::optional<ModelData> loadGltf(const std::string& path) {
                         : core::vec3{0.0f, 1.0f, 0.0f};
 
                 renderer::Vertex vertex;
-                // Bake the node's world transform in. w=1 for a position (it is
-                // translated), w=0 for a direction (it is not).
-                vertex.position = (world * core::vec4{localPos, 1.0f}).xyz();
-                const core::vec3 worldNormal =
-                    (normalXform * core::vec4{localNormal, 0.0f}).xyz();
-                vertex.normal = (core::lengthSquared(worldNormal) > 0.0f)
-                                    ? core::normalize(worldNormal)
+                // Vertices stay in their AUTHORED LOCAL space — the node's
+                // transform is recorded separately rather than multiplied in.
+                vertex.position = localPos;
+                vertex.normal = (core::lengthSquared(localNormal) > 0.0f)
+                                    ? core::normalize(localNormal)
                                     : core::vec3{0.0f, 1.0f, 0.0f};
                 vertex.uv = (uvData.size() >= (i + 1) * 2)
                                 ? core::vec2{uvData[i * 2], uvData[i * 2 + 1]}
                                 : core::vec2{0.0f, 0.0f};
                 meshData.vertices.push_back(vertex);
 
-                boundsMin = {std::min(boundsMin.x, vertex.position.x),
-                             std::min(boundsMin.y, vertex.position.y),
-                             std::min(boundsMin.z, vertex.position.z)};
-                boundsMax = {std::max(boundsMax.x, vertex.position.x),
-                             std::max(boundsMax.y, vertex.position.y),
-                             std::max(boundsMax.z, vertex.position.z)};
+                // Bounds ARE world-space, so camera framing works whether or not
+                // the model is instantiated into a scene.
+                const core::vec3 worldPos =
+                    (world * core::vec4{localPos, 1.0f}).xyz();
+                boundsMin = {std::min(boundsMin.x, worldPos.x),
+                             std::min(boundsMin.y, worldPos.y),
+                             std::min(boundsMin.z, worldPos.z)};
+                boundsMax = {std::max(boundsMax.x, worldPos.x),
+                             std::max(boundsMax.y, worldPos.y),
+                             std::max(boundsMax.z, worldPos.z)};
                 anyVertices = true;
             }
 
@@ -289,6 +309,10 @@ std::optional<ModelData> loadGltf(const std::string& path) {
                 }
             }
 
+            // Record which primitive this node draws, so instantiation can
+            // attach the right mesh to the right node.
+            model.nodes.back().partIndices.push_back(
+                static_cast<int>(model.parts.size()));
             model.parts.emplace_back(std::move(meshData),
                                      std::move(materialData));
         }

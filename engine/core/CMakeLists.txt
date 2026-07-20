@@ -4,6 +4,7 @@
 add_library(lumina_core
     src/log.cpp
     src/load_worker.cpp
+    src/file_watcher.cpp
 )
 
 target_include_directories(lumina_core PUBLIC include)

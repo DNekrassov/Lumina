@@ -1,9 +1,13 @@
 #define DOCTEST_CONFIG_IMPLEMENT_WITH_MAIN
 #include <doctest/doctest.h>
 
+#include "lumina/core/file_watcher.hpp"
 #include "lumina/core/handle.hpp"
 #include "lumina/core/slot_map.hpp"
 
+#include <chrono>
+#include <filesystem>
+#include <fstream>
 #include <string>
 
 using namespace lumina::core;
@@ -98,4 +102,118 @@ TEST_CASE("forEach visits only live values, skipping erased slots") {
     int ccount = 0;
     cmap.forEach([&](const int&) { ++ccount; });
     CHECK(ccount == 1);
+}
+
+// ------------------------------------------------------------ FileWatcher ---
+// Timestamps are set explicitly rather than sleeping between writes: two quick
+// writes can land on the same mtime depending on filesystem resolution, which
+// would make these tests flaky.
+
+namespace {
+
+/// Scoped temp directory so the tests leave nothing behind.
+struct TempDir {
+    std::filesystem::path path;
+
+    TempDir() {
+        path = std::filesystem::temp_directory_path() /
+               ("lumina_fw_" + std::to_string(
+                                   std::chrono::steady_clock::now()
+                                       .time_since_epoch()
+                                       .count()));
+        std::filesystem::create_directories(path);
+    }
+    ~TempDir() {
+        std::error_code ec;
+        std::filesystem::remove_all(path, ec);
+    }
+};
+
+void writeFile(const std::filesystem::path& p, const char* text) {
+    std::ofstream out(p);
+    out << text;
+}
+
+/// Push a file's mtime forward so a change is unambiguous.
+void bumpTimestamp(const std::filesystem::path& p) {
+    const auto now = std::filesystem::last_write_time(p);
+    std::filesystem::last_write_time(p, now + std::chrono::seconds(2));
+}
+
+} // namespace
+
+TEST_CASE("FileWatcher reports nothing until a watched file actually changes") {
+    TempDir dir;
+    const auto file = dir.path / "shader.frag";
+    writeFile(file, "void main() {}");
+
+    // Zero interval: never throttled, so each poll really hits the filesystem.
+    FileWatcher watcher{std::chrono::milliseconds(0)};
+    watcher.watch(file);
+    CHECK(watcher.watchedCount() == 1);
+
+    // The baseline is taken at watch() time, so an immediate poll is quiet.
+    CHECK(watcher.poll().empty());
+
+    bumpTimestamp(file);
+    const auto changed = watcher.poll();
+    REQUIRE(changed.size() == 1);
+    CHECK(changed[0] == file);
+
+    // The new timestamp is now the baseline — the same edit is not re-reported.
+    CHECK(watcher.poll().empty());
+}
+
+TEST_CASE("FileWatcher tolerates a missing file and notices its creation") {
+    TempDir dir;
+    const auto file = dir.path / "not_yet.frag";
+
+    FileWatcher watcher{std::chrono::milliseconds(0)};
+    watcher.watch(file); // must not throw
+    CHECK(watcher.poll().empty());
+
+    writeFile(file, "// now it exists");
+    const auto changed = watcher.poll();
+    REQUIRE(changed.size() == 1);
+    CHECK(changed[0] == file);
+}
+
+TEST_CASE("FileWatcher throttles filesystem access") {
+    TempDir dir;
+    const auto file = dir.path / "a.frag";
+    writeFile(file, "x");
+
+    // A long interval means the second poll is skipped entirely.
+    FileWatcher watcher{std::chrono::hours(1)};
+    watcher.watch(file);
+    bumpTimestamp(file);
+    CHECK(watcher.poll().empty()); // throttled, despite a real change
+}
+
+TEST_CASE("FileWatcher watches several files and can stop watching") {
+    TempDir dir;
+    const auto a = dir.path / "a.frag";
+    const auto b = dir.path / "b.vert";
+    writeFile(a, "a");
+    writeFile(b, "b");
+
+    FileWatcher watcher{std::chrono::milliseconds(0)};
+    watcher.watch(a);
+    watcher.watch(b);
+    CHECK(watcher.watchedCount() == 2);
+
+    bumpTimestamp(a);
+    bumpTimestamp(b);
+    CHECK(watcher.poll().size() == 2);
+
+    watcher.unwatch(b);
+    CHECK(watcher.watchedCount() == 1);
+    bumpTimestamp(a);
+    bumpTimestamp(b);
+    const auto changed = watcher.poll();
+    REQUIRE(changed.size() == 1);
+    CHECK(changed[0] == a); // b is no longer watched
+
+    watcher.clear();
+    CHECK(watcher.watchedCount() == 0);
 }

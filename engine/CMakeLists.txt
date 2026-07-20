@@ -5,7 +5,7 @@ add_subdirectory(core)       # Layer 0: math, log, Handle<T>/slot-map, events
 add_subdirectory(platform)   # Layer 1: IWindow+GLFW, input, filesystem
 add_subdirectory(rhi)        # Layer 2: RHI interfaces + GL backend (only GL here)
 add_subdirectory(renderer)   # Layer 3: Camera now; ForwardRenderer/Material/Mesh in M3
-#   add_subdirectory(scene)      # Layer 4: scene graph, Transform, Camera, Lights
+add_subdirectory(scene)      # Layer 4: scene graph, Transform, node hierarchy
 add_subdirectory(assets)     # Layer 5: ResourceManager, loaders, upload queue
 #   add_subdirectory(overlay2d)  # Layer 6: SpriteBatch, Text
 add_subdirectory(app)        # Layer 7: Engine, LayerStack

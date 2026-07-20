@@ -1,5 +1,6 @@
 #pragma once
 
+#include "lumina/core/file_watcher.hpp"
 #include "lumina/core/math/math.hpp"
 #include "lumina/renderer/camera.hpp"
 #include "lumina/renderer/light.hpp"
@@ -8,6 +9,7 @@
 #include "lumina/rhi/device.hpp"
 #include "lumina/rhi/resources.hpp"
 
+#include <string>
 #include <vector>
 
 namespace lumina::renderer {
@@ -87,6 +89,28 @@ inline constexpr std::uint32_t kObjectBinding = 2;
 inline constexpr std::uint32_t kMaterialBinding = 3;
 inline constexpr std::uint32_t kAlbedoTextureUnit = 0;
 
+/// Optional on-disk sources for the standard shader. Leave empty to use the
+/// sources embedded in the binary (no asset files required).
+struct ShaderPaths {
+    std::string vertex;
+    std::string fragment;
+
+    bool empty() const { return vertex.empty() || fragment.empty(); }
+};
+
+/// Outcome of the most recent hot-reload attempt, for display in a debug HUD.
+struct ShaderReloadStatus {
+    enum class State {
+        Embedded, ///< using built-in sources; nothing is being watched
+        Ok,       ///< loaded from disk and compiling
+        Failed,   ///< a reload failed; the PREVIOUS shader is still in use
+    };
+
+    State state = State::Embedded;
+    int reloadCount = 0;
+    std::string message;
+};
+
 /// A forward renderer: shade every object against every light as it is drawn
 /// (as opposed to deferred, which writes a G-buffer first and shades later).
 ///
@@ -101,7 +125,11 @@ inline constexpr std::uint32_t kAlbedoTextureUnit = 0;
 class ForwardRenderer {
 public:
     /// Creates the standard Blinn-Phong shader/pipeline and the four UBOs.
-    explicit ForwardRenderer(rhi::IDevice& device);
+    ///
+    /// Passing `paths` loads the shader from disk and watches those files, so
+    /// saving an edit applies live. With no paths the embedded sources are used
+    /// and nothing is watched — the engine still runs with no asset files.
+    explicit ForwardRenderer(rhi::IDevice& device, ShaderPaths paths = {});
     ~ForwardRenderer();
 
     ForwardRenderer(const ForwardRenderer&) = delete;
@@ -116,6 +144,12 @@ public:
     /// no override).
     rhi::PipelineHandle standardPipeline() const { return standardPipeline_; }
 
+    /// State of the most recent hot-reload attempt.
+    const ShaderReloadStatus& reloadStatus() const { return reloadStatus_; }
+
+    /// Force a reload regardless of file timestamps (for a "reload" button).
+    void reloadShaders();
+
 private:
     /// Queued by value: Mesh and Material are small handle/POD bundles, so
     /// copying avoids any lifetime coupling to the caller's objects.
@@ -125,9 +159,19 @@ private:
         core::mat4 transform;
     };
 
+    /// Compile `vertexSource`/`fragmentSource` and swap in the result.
+    /// Returns false and changes NOTHING if compilation or pipeline creation
+    /// fails, so a bad edit can never take down the running frame.
+    bool buildPipeline(const std::string& vertexSource,
+                       const std::string& fragmentSource);
+
     rhi::IDevice& device_;
     rhi::ShaderHandle standardShader_;
     rhi::PipelineHandle standardPipeline_;
+
+    ShaderPaths shaderPaths_;
+    core::FileWatcher shaderWatcher_;
+    ShaderReloadStatus reloadStatus_;
 
     rhi::BufferHandle frameUbo_;
     rhi::BufferHandle lightsUbo_;
