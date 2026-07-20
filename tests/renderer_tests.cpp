@@ -2,6 +2,12 @@
 #include <doctest/doctest.h>
 
 #include "lumina/renderer/camera.hpp"
+#include "lumina/renderer/forward_renderer.hpp"
+#include "lumina/renderer/light.hpp"
+#include "lumina/renderer/material.hpp"
+#include "lumina/renderer/mesh.hpp"
+
+#include <cstddef>
 
 using namespace lumina;
 using lumina::core::vec3;
@@ -66,6 +72,75 @@ TEST_CASE("setAspect updates the projection and is a no-op when unchanged") {
     const core::mat4 before = camera.projection();
     camera.setAspect(2.0f);
     CHECK(camera.projection() == before);
+}
+
+// --------------------------------------------------------- std140 layout ---
+// These pin the CPU side of the shader contract. A std140 block must be a
+// multiple of 16 bytes, and each member must sit where the shader expects it.
+// Getting this wrong does not produce an error — it produces silently garbled
+// lighting, which is exactly why it is worth asserting.
+
+TEST_CASE("GPU uniform blocks satisfy std140 size rules") {
+    using namespace lumina::renderer::gpu;
+
+    CHECK(sizeof(FrameBlock) % 16 == 0);
+    CHECK(sizeof(LightsBlock) % 16 == 0);
+    CHECK(sizeof(ObjectBlock) % 16 == 0);
+    CHECK(sizeof(MaterialBlock) % 16 == 0);
+
+    // Exact sizes, so an accidentally added/reordered member is caught.
+    CHECK(sizeof(FrameBlock) == 64 + 16);   // mat4 + vec4
+    CHECK(sizeof(ObjectBlock) == 64 + 64);  // two mat4
+    CHECK(sizeof(MaterialBlock) == 16 + 16); // two vec4
+}
+
+TEST_CASE("LightsBlock member offsets match the shader's declaration order") {
+    using namespace lumina::renderer::gpu;
+    using lumina::renderer::LightSet;
+
+    CHECK(offsetof(LightsBlock, ambient) == 0);
+    CHECK(offsetof(LightsBlock, dirDirection) == 16);
+    CHECK(offsetof(LightsBlock, dirColor) == 32);
+    CHECK(offsetof(LightsBlock, pointPosition) == 48);
+    // vec4 arrays are exactly 16-byte strided, so the colour array follows the
+    // position array with no padding — the reason for parallel arrays instead
+    // of an array of structs.
+    CHECK(offsetof(LightsBlock, pointColor) ==
+          48 + 16 * LightSet::kMaxPointLights);
+    CHECK(sizeof(LightsBlock) == 48 + 32 * LightSet::kMaxPointLights);
+}
+
+TEST_CASE("vertex layout matches what the standard shader declares") {
+    using lumina::renderer::Vertex;
+    CHECK(offsetof(Vertex, position) == 0);
+    CHECK(offsetof(Vertex, normal) == 12);
+    CHECK(offsetof(Vertex, uv) == 24);
+    CHECK(sizeof(Vertex) == 32);
+}
+
+// ------------------------------------------------------------------ lights --
+
+TEST_CASE("LightSet clamps point lights to the shader's fixed array size") {
+    lumina::renderer::LightSet lights;
+    CHECK(lights.clampedPointLightCount() == 0);
+
+    for (std::size_t i = 0; i < lumina::renderer::LightSet::kMaxPointLights; ++i) {
+        lights.pointLights.push_back({});
+    }
+    CHECK(lights.clampedPointLightCount() ==
+          lumina::renderer::LightSet::kMaxPointLights);
+
+    // Overflowing must clamp, not overrun the uniform block.
+    lights.pointLights.push_back({});
+    lights.pointLights.push_back({});
+    CHECK(lights.clampedPointLightCount() ==
+          lumina::renderer::LightSet::kMaxPointLights);
+}
+
+TEST_CASE("a default Material uses the renderer's standard pipeline") {
+    const lumina::renderer::Material material;
+    CHECK_FALSE(material.pipelineOverride.isValid());
+    CHECK(material.shininess == doctest::Approx(32.0f));
 }
 
 TEST_CASE("perspective divide shrinks distant geometry") {

@@ -45,6 +45,24 @@ inline mat4 rotate(float angleRadians, vec3 axis) {
         vec4{0.0f, 0.0f, 0.0f, 1.0f}};
 }
 
+/// The matrix that correctly transforms NORMALS for a given model matrix.
+///
+/// Normals are not points — they are directions perpendicular to a surface, and
+/// perpendicularity is not preserved by the model matrix under **non-uniform
+/// scale**. Squash a sphere flat along Y and its normals must splay *outward*,
+/// not squash with the surface. The transform that preserves the perpendicular
+/// relationship is the inverse-transpose of the model matrix.
+///
+/// (For rotation-only or uniformly-scaled transforms this equals the model
+/// matrix's rotation part, so it costs nothing to always use it.)
+///
+/// Returned as a mat4 for upload — GLSL narrows it with `mat3(uNormalMatrix)`.
+/// Deliberately not a mat3: a std140 mat3 pads each column to 16 bytes, which
+/// is a classic source of silently corrupted uniforms.
+inline mat4 normalMatrix(const mat4& model) {
+    return transpose(inverseAffine(model));
+}
+
 // --- View / projection ------------------------------------------------------
 
 /// Right-handed view matrix looking from `eye` toward `center`.

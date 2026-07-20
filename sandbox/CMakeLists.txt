@@ -3,6 +3,7 @@
 add_subdirectory(m0_bootstrap)   # window + RHI clear + ImGui overlay
 add_subdirectory(m1_triangle)    # hello triangle via RHI
 add_subdirectory(m2_cube)        # spinning textured cube: camera/transform/texture/UBO
+add_subdirectory(m3a_lighting)   # Blinn-Phong lighting + materials via ForwardRenderer
 #   ... (M2..M5 per docs/architecture.md)
 #
 # Added as milestones come online.

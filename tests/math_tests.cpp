@@ -142,6 +142,44 @@ TEST_CASE("transpose and affine inverse") {
     CHECK(approx(inverseAffine(m) * m, mat4::identity(), 1e-4f));
 }
 
+TEST_CASE("normalMatrix keeps normals perpendicular under non-uniform scale") {
+    // A surface with a tangent along +X and a normal along +Y. Squash Y by 4x:
+    // the tangent stays along X, but the normal must TILT, not squash with it.
+    const mat4 model = scale({1.0f, 0.25f, 1.0f});
+    const vec3 tangent{1, 0, 0};
+    const vec3 normal{0, 1, 0};
+
+    // Tangents transform by the model matrix (they lie IN the surface).
+    const vec3 newTangent = (model * vec4{tangent, 0.0f}).xyz();
+    // Normals transform by the inverse-transpose.
+    const vec3 newNormal = (normalMatrix(model) * vec4{normal, 0.0f}).xyz();
+
+    // The defining property: they stay perpendicular.
+    CHECK(dot(normalize(newTangent), normalize(newNormal)) ==
+          doctest::Approx(0.0f).epsilon(1e-5));
+
+    // Sanity: a diagonal tangent shows the naive approach FAILING, which is
+    // the whole reason this function exists.
+    const vec3 diagTangent = normalize(vec3{1, 1, 0});
+    const vec3 diagNormal = normalize(vec3{-1, 1, 0}); // perpendicular to it
+    const vec3 tNew = (model * vec4{diagTangent, 0.0f}).xyz();
+    const vec3 nNaive = (model * vec4{diagNormal, 0.0f}).xyz();      // wrong
+    const vec3 nCorrect = (normalMatrix(model) * vec4{diagNormal, 0.0f}).xyz();
+
+    CHECK(dot(normalize(tNew), normalize(nCorrect)) ==
+          doctest::Approx(0.0f).epsilon(1e-5));
+    CHECK(std::fabs(dot(normalize(tNew), normalize(nNaive))) > 0.1f);
+}
+
+TEST_CASE("normalMatrix is the rotation itself when there is no scale") {
+    const mat4 model = translate({5, 6, 7}) * rotate(radians(40.0f), {0, 1, 0});
+    const vec3 n{0, 0, 1};
+
+    const vec3 viaNormalMatrix = (normalMatrix(model) * vec4{n, 0.0f}).xyz();
+    const vec3 viaModel = (model * vec4{n, 0.0f}).xyz(); // w=0 ignores translation
+    CHECK(approx(viaNormalMatrix, viaModel, 1e-4f));
+}
+
 // ------------------------------------------------------------- projection ---
 
 TEST_CASE("perspective sets up the w = -z perspective divide") {
