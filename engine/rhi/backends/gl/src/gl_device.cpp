@@ -39,6 +39,7 @@ struct GlPipeline {
     bool depthTest = true;
     bool depthWrite = true;
     CullMode cullMode = CullMode::Back;
+    BlendMode blend = BlendMode::None;
 };
 
 /// Reinterpret a handle from one phantom tag to another. Handle<T> is just
@@ -109,6 +110,12 @@ public:
 
     void clear(const Rgba& color) override {
         glClearColor(color.r, color.g, color.b, color.a);
+        // glClear(GL_DEPTH_BUFFER_BIT) is gated by the depth write mask: if the
+        // last pipeline bound (e.g. the overlay pass) left glDepthMask(GL_FALSE),
+        // the depth buffer would not actually clear and would retain stale values
+        // across frames. Force the mask on for the clear, then leave it on — the
+        // next bindPipeline sets the mask it wants anyway.
+        glDepthMask(GL_TRUE);
         glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
     }
 
@@ -206,7 +213,8 @@ public:
         const auto h = pipelines_.insert(
             GlPipeline{vao, prog->program, gl::toGlTopology(desc.topology),
                        static_cast<GLsizei>(desc.vertexLayout.stride),
-                       desc.depthTest, desc.depthWrite, desc.cullMode});
+                       desc.depthTest, desc.depthWrite, desc.cullMode,
+                       desc.blend});
         return handleCast<PipelineTag>(h);
     }
 
@@ -267,6 +275,14 @@ public:
         } else {
             glEnable(GL_CULL_FACE);
             glCullFace(p->cullMode == CullMode::Back ? GL_BACK : GL_FRONT);
+        }
+
+        if (p->blend == BlendMode::None) {
+            glDisable(GL_BLEND);
+        } else {
+            glEnable(GL_BLEND);
+            const auto factors = gl::toGlBlendFactors(p->blend);
+            glBlendFunc(factors.source, factors.destination);
         }
     }
 

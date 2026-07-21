@@ -54,6 +54,18 @@ enum class IndexType { UInt16, UInt32 };
 /// roughly halves fragment work on closed geometry like a cube.
 enum class CullMode { None, Back, Front };
 
+/// How a fragment's color combines with what is already in the framebuffer.
+///
+/// Opaque 3D geometry wants None — the depth test decides what is visible and
+/// blending would only cost bandwidth. A 2D overlay needs Alpha: sprites have
+/// transparent regions and antialiased glyph edges are *entirely* partial
+/// coverage, so without it text renders as hard-edged blocks on opaque quads.
+enum class BlendMode {
+    None,     ///< src replaces dst
+    Alpha,    ///< src*srcA + dst*(1-srcA) — standard transparency
+    Additive, ///< src*srcA + dst — glows, particles
+};
+
 /// Pixel layout of a texture's data.
 enum class TextureFormat { RGBA8, RGB8, R8 };
 
@@ -121,6 +133,7 @@ struct PipelineDesc {
     bool depthTest = true;  ///< reject fragments behind what's already drawn
     bool depthWrite = true; ///< record this fragment's depth for later tests
     CullMode cullMode = CullMode::Back;
+    BlendMode blend = BlendMode::None;
 };
 
 } // namespace lumina::rhi

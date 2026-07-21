@@ -178,6 +178,11 @@ private:
     rhi::BufferHandle objectUbo_;
     rhi::BufferHandle materialUbo_;
 
+    /// 1x1 opaque white, bound when a Material supplies no albedo. The shader
+    /// always samples uAlbedo, so leaving unit 0 unbound would sample whatever
+    /// the previous draw left there (or texture 0, which GL warns about).
+    rhi::TextureHandle whiteTexture_;
+
     std::vector<DrawItem> queue_;
 };
 

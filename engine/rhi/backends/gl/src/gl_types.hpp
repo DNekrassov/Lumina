@@ -27,6 +27,22 @@ inline GLint toGlComponentCount(VertexFormat format) {
     return static_cast<GLint>(vertexFormatComponents(format));
 }
 
+/// Source/destination factors for a blend mode. `None` is handled by the
+/// caller disabling GL_BLEND entirely rather than by a factor pair.
+struct GlBlendFactors {
+    GLenum source;
+    GLenum destination;
+};
+
+inline GlBlendFactors toGlBlendFactors(BlendMode mode) {
+    switch (mode) {
+    case BlendMode::Alpha:    return {GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA};
+    case BlendMode::Additive: return {GL_SRC_ALPHA, GL_ONE};
+    case BlendMode::None:     break;
+    }
+    return {GL_ONE, GL_ZERO};
+}
+
 inline GLenum toGlIndexType(IndexType type) {
     return type == IndexType::UInt16 ? GL_UNSIGNED_SHORT : GL_UNSIGNED_INT;
 }

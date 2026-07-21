@@ -4,6 +4,7 @@
 #include "lumina/core/log.hpp"
 
 #include <cstddef>
+#include <cstdint>
 #include <fstream>
 #include <optional>
 #include <sstream>
@@ -271,6 +272,15 @@ ForwardRenderer::ForwardRenderer(rhi::IDevice& device, ShaderPaths paths)
         bd.usage = rhi::BufferUsage::Dynamic;
         return device_.createBuffer(bd);
     };
+    const std::uint32_t whitePixel = 0xFFFFFFFFu;
+    rhi::TextureDesc whiteDesc;
+    whiteDesc.width = 1;
+    whiteDesc.height = 1;
+    whiteDesc.format = rhi::TextureFormat::RGBA8;
+    whiteDesc.data = &whitePixel;
+    whiteDesc.filter = rhi::TextureFilter::Nearest;
+    whiteTexture_ = device_.createTexture(whiteDesc);
+
     frameUbo_ = makeUbo(sizeof(gpu::FrameBlock));
     lightsUbo_ = makeUbo(sizeof(gpu::LightsBlock));
     objectUbo_ = makeUbo(sizeof(gpu::ObjectBlock));
@@ -281,6 +291,7 @@ ForwardRenderer::ForwardRenderer(rhi::IDevice& device, ShaderPaths paths)
 }
 
 ForwardRenderer::~ForwardRenderer() {
+    device_.destroyTexture(whiteTexture_);
     device_.destroyBuffer(materialUbo_);
     device_.destroyBuffer(objectUbo_);
     device_.destroyBuffer(lightsUbo_);
@@ -351,9 +362,12 @@ void ForwardRenderer::end() {
 
         device_.bindUniformBuffer(objectUbo_, kObjectBinding);
         device_.bindUniformBuffer(materialUbo_, kMaterialBinding);
-        if (item.material.albedo.isValid()) {
-            device_.bindTexture(item.material.albedo, kAlbedoTextureUnit);
-        }
+        // Always bind SOMETHING: the shader unconditionally samples uAlbedo,
+        // so an untextured material must still get a valid texture bound.
+        device_.bindTexture(item.material.albedo.isValid()
+                                ? item.material.albedo
+                                : whiteTexture_,
+                            kAlbedoTextureUnit);
 
         device_.bindVertexBuffer(item.mesh.vertexBuffer);
         device_.bindIndexBuffer(item.mesh.indexBuffer, item.mesh.indexType);

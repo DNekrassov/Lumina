@@ -53,3 +53,14 @@ add_test(
 add_executable(scene_tests scene_tests.cpp)
 target_link_libraries(scene_tests PRIVATE lumina_scene doctest::doctest)
 add_test(NAME scene_tests COMMAND scene_tests)
+
+# Overlay2d: SpriteBatch batching behaviour and Font metrics, both against a
+# MOCK IDevice that records draw calls — so "fewer draws than quads" is verified
+# by observation, not by trusting the batch's own counter. Font baking needs the
+# committed DejaVu .ttf, hence the asset dir define.
+add_executable(overlay2d_tests overlay2d_tests.cpp)
+target_link_libraries(overlay2d_tests PRIVATE lumina_overlay2d doctest::doctest)
+target_compile_definitions(overlay2d_tests PRIVATE
+    LUMINA_ASSETS_DIR="${CMAKE_SOURCE_DIR}/assets"
+)
+add_test(NAME overlay2d_tests COMMAND overlay2d_tests)

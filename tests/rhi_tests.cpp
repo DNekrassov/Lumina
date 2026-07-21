@@ -17,6 +17,18 @@ TEST_CASE("vertex format component counts and byte sizes") {
     CHECK(vertexFormatSize(VertexFormat::Float4) == 4 * sizeof(float));
 }
 
+TEST_CASE("PipelineDesc defaults to opaque 3D state") {
+    // A default pipeline is the 3D case: depth tested and written, back-face
+    // culled, and — the M5 addition — no blending. An overlay pipeline opts into
+    // BlendMode::Alpha explicitly, so a stray default can never accidentally
+    // blend the scene.
+    PipelineDesc desc;
+    CHECK(desc.depthTest);
+    CHECK(desc.depthWrite);
+    CHECK(desc.cullMode == CullMode::Back);
+    CHECK(desc.blend == BlendMode::None);
+}
+
 TEST_CASE("resource handle tags are distinct, type-safe, and default-invalid") {
     // The phantom tags make each handle kind its own type at compile time.
     static_assert(!std::is_same_v<BufferHandle, ShaderHandle>);
