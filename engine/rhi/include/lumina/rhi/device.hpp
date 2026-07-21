@@ -41,6 +41,15 @@ public:
     /// window being leaked above the RHI.
     virtual Extent2D framebufferSize() const = 0;
 
+    /// Direct all subsequent draws into `handle`'s offscreen framebuffer, with
+    /// the viewport set to its size. `clear()` and draws then affect that target
+    /// instead of the window. Pair with endRenderPass().
+    virtual void beginRenderPass(RenderTargetHandle handle) = 0;
+
+    /// End the current offscreen pass: rebind the window's default framebuffer
+    /// and restore the window-sized viewport (as beginFrame would).
+    virtual void endRenderPass() = 0;
+
     // --- Resource creation: descriptors in, handles out ---------------------
     // The returned handle indexes a backend-owned slot-map. An invalid handle
     // means creation failed (e.g. a shader that would not compile) — the info
@@ -50,16 +59,37 @@ public:
     virtual ShaderHandle createShader(const ShaderDesc& desc) = 0;
     virtual PipelineHandle createPipeline(const PipelineDesc& desc) = 0;
     virtual TextureHandle createTexture(const TextureDesc& desc) = 0;
+    virtual RenderTargetHandle
+    createRenderTarget(const RenderTargetDesc& desc) = 0;
 
     virtual void destroyBuffer(BufferHandle handle) = 0;
     virtual void destroyShader(ShaderHandle handle) = 0;
     virtual void destroyPipeline(PipelineHandle handle) = 0;
     virtual void destroyTexture(TextureHandle handle) = 0;
+    virtual void destroyRenderTarget(RenderTargetHandle handle) = 0;
 
     /// Respecify part of a buffer's contents. Requires BufferUsage::Dynamic.
     /// Used every frame to push updated uniforms (e.g. the view-projection).
     virtual void updateBuffer(BufferHandle handle, const void* data,
                               std::size_t size, std::size_t offset = 0) = 0;
+
+    /// Resize a render target's attachments in place, keeping the handle valid.
+    /// A no-op if the size is unchanged. Used when an editor viewport panel is
+    /// dragged to a new size.
+    virtual void resizeRenderTarget(RenderTargetHandle handle, int width,
+                                    int height) = 0;
+
+    /// The sampleable color texture of a render target — bind or display it like
+    /// any other texture once the pass that filled it has ended.
+    virtual TextureHandle
+    renderTargetColor(RenderTargetHandle handle) const = 0;
+
+    /// The backend's native texture name (the GL texture id) as a plain integer.
+    /// The ONE deliberate escape hatch out of the handle abstraction: Dear ImGui
+    /// needs a raw texture id for ImGui::Image, and returning an integer (not a
+    /// GL type) lets the editor display a render target without any code above
+    /// the RHI including a GL header. Returns 0 for an invalid handle.
+    virtual std::uint64_t nativeTextureId(TextureHandle handle) const = 0;
 
     // --- Immediate-mode draw ------------------------------------------------
     // Thin bind/draw primitives. Sorting/batching is a renderer-layer concern

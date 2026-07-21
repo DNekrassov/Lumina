@@ -45,14 +45,29 @@ public:
     rhi::TextureHandle createTexture(const rhi::TextureDesc&) override {
         return rhi::TextureHandle{nextIndex_++, 1};
     }
+    rhi::RenderTargetHandle
+    createRenderTarget(const rhi::RenderTargetDesc&) override {
+        return rhi::RenderTargetHandle{nextIndex_++, 1};
+    }
 
     void destroyBuffer(rhi::BufferHandle) override {}
     void destroyShader(rhi::ShaderHandle) override {}
     void destroyPipeline(rhi::PipelineHandle) override {}
     void destroyTexture(rhi::TextureHandle) override {}
+    void destroyRenderTarget(rhi::RenderTargetHandle) override {}
 
     void updateBuffer(rhi::BufferHandle, const void*, std::size_t,
                       std::size_t) override {}
+    void resizeRenderTarget(rhi::RenderTargetHandle, int, int) override {}
+    rhi::TextureHandle
+    renderTargetColor(rhi::RenderTargetHandle) const override {
+        return rhi::TextureHandle::invalid();
+    }
+    void beginRenderPass(rhi::RenderTargetHandle) override {}
+    void endRenderPass() override {}
+    std::uint64_t nativeTextureId(rhi::TextureHandle) const override {
+        return 0;
+    }
 
     void bindPipeline(rhi::PipelineHandle) override {}
     void bindVertexBuffer(rhi::BufferHandle, std::uint32_t) override {}

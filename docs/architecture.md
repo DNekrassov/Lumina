@@ -56,7 +56,10 @@ Each layer depends only on layers below it. This is the modularity/maintainabili
 
 ```
 ┌───────────────────────────────────────────────────────────────┐
-│ 7. Application   (Engine owns subsystems; LayerStack; main loop)│
+│ 8. Application   (Engine owns subsystems; LayerStack; main loop)│
+├───────────────────────────────────────────────────────────────┤
+│ 7. Editor        (dockspace, viewport RT, hierarchy/inspector, │
+│                   picking, gizmos — GL-free, ImGui/ImGuizmo)   │
 ├───────────────────────────────────────────────────────────────┤
 │ 6. 2D overlay    (SpriteBatch, Text, ortho pass)               │
 ├───────────────────────────────────────────────────────────────┤
@@ -129,7 +132,14 @@ Subsystem wiring: explicit ownership by Engine + passed-down context. No global 
 - `SpriteBatch` (batched textured quads, one draw per texture/atlas), `stb_truetype` **text**, drawn in an
   **orthographic pass composited over the 3D frame**. Reused for HUD/FPS/debug readouts.
 
-### Layer 7 — Application
+### Layer 7 — Editor
+- `Editor`: an in-engine, dockable editor built on **ImGui docking** + **ImGuizmo** — a **viewport panel**
+  showing the scene rendered into an **offscreen render target** (the RHI's first render-to-texture use), a
+  **hierarchy** tree and **inspector** driving the scene graph, CPU **ray-vs-bounds picking**, and transform
+  **gizmos**. Strictly GL-free: it drives the GPU only through RHI handles + a `nativeTextureId` escape hatch,
+  so the quarantine holds. Optional tooling — the runtime does not depend on it.
+
+### Layer 8 — Application
 - `Engine`: **owns all subsystems**, initializes them in dependency order, runs the main loop
   (`poll input → update(dt) → render → present`), tears down in reverse. Subsystems receive what they
   need explicitly (a context/refs) — no global access.
@@ -192,6 +202,7 @@ Fresh `git init` in the new workspace. Per-module `include/`–`src/` split; CMa
     scene/     { include/ src/ }  # Node, Transform, Camera/Light/Mesh nodes
     assets/    { include/ src/ }  # ResourceManager, loaders, upload queue, hot-reload
     overlay2d/ { include/ src/ }  # SpriteBatch, Text
+    editor/    { include/ src/ }  # Editor: dockspace, viewport RT, gizmos, picking
     app/       { include/ src/ }  # Engine, LayerStack
   sandbox/                        # runnable demos = the milestones below
   tests/                          # unit tests (doctest or Catch2)
@@ -236,6 +247,7 @@ The engine is proven incrementally; every milestone is a demoable portfolio arti
 - **M3 — Lit glTF model:** async-loaded model, Blinn-Phong directional + point light, material system. *Proves* async loaders, materials, lighting.
 - **M4 — Scene + hot-reload:** multi-node scene graph; edit a shader file and see it reload live. *Proves* scene graph + resource hot-reload.
 - **M5 — 2D HUD:** FPS text + a sprite in the ortho overlay pass over the 3D scene. *Proves* the 2D overlay + compositing.
+- **M6 — Editor foundation:** a dockable editor with the scene rendered into a viewport render target, a hierarchy/inspector, click-picking and transform gizmos. *Proves* offscreen render targets (RHI) + tooling that stays entirely above the RHI. First milestone of the post-v1 platform track.
 
 Run each demo, confirm the visual/behavioral result, and add a unit test per module (math ops, transform
 composition, handle/generation lifetime, resource-cache dedup) with doctest/Catch2.

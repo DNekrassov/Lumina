@@ -9,7 +9,7 @@ with a 2D overlay. Full architecture and roadmap: [docs/architecture.md](docs/ar
   to `#include` an OpenGL/glad header is `engine/rhi/backends/gl/`. Nothing above the RHI touches `gl*`.
   Enforced by CMake target isolation (a stray GL include won't link) and a CI grep.
 - **Strict bottom-up layering** — each layer depends only on the ones below it:
-  `core → platform → rhi → renderer → scene → assets → overlay2d → app`.
+  `core → platform → rhi → renderer → scene → assets → overlay2d → editor → app`.
 - **Generational slot-map handles** (`Handle<T> = {index, generation}`) for all GPU/engine resources —
   not refcounted smart pointers.
 - **No singletons / no global state.** The `Engine` object owns every subsystem and injects it explicitly.

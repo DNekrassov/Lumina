@@ -142,6 +142,28 @@ TEST_CASE("transpose and affine inverse") {
     CHECK(approx(inverseAffine(m) * m, mat4::identity(), 1e-4f));
 }
 
+TEST_CASE("general inverse handles a non-affine projection matrix") {
+    // The whole reason inverse() exists next to inverseAffine(): unprojecting a
+    // pixel needs inverse(projection * view), and a perspective matrix is NOT
+    // affine, so inverseAffine would be wrong here.
+    const mat4 vp = perspective(radians(60.0f), 16.0f / 9.0f, 0.1f, 100.0f) *
+                    lookAt({4, 3, 5}, {0, 0, 0}, {0, 1, 0});
+
+    CHECK(approx(vp * inverse(vp), mat4::identity(), 1e-3f));
+    CHECK(approx(inverse(vp) * vp, mat4::identity(), 1e-3f));
+
+    // It must still agree with the affine inverse on an affine transform.
+    const mat4 affine = translate({2, -1, 4}) * rotate(radians(50.0f), {0, 1, 0});
+    CHECK(approx(inverse(affine), inverseAffine(affine), 1e-4f));
+}
+
+TEST_CASE("a singular matrix inverts to identity rather than exploding") {
+    // A zero-scale (rank-deficient) matrix has no inverse; inverse() returns
+    // identity rather than dividing by a zero determinant.
+    const mat4 singular = scale({1, 0, 1});
+    CHECK(approx(inverse(singular), mat4::identity()));
+}
+
 TEST_CASE("normalMatrix keeps normals perpendicular under non-uniform scale") {
     // A surface with a tangent along +X and a normal along +Y. Squash Y by 4x:
     // the tangent stays along X, but the normal must TILT, not squash with it.

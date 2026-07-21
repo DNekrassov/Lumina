@@ -32,6 +32,18 @@ struct Mesh {
     rhi::BufferHandle indexBuffer;
     std::uint32_t indexCount = 0;
     rhi::IndexType indexType = rhi::IndexType::UInt16;
+
+    /// Local-space (model-space) axis-aligned bounds, computed by createMesh.
+    /// Cheap to carry and reused wherever geometry needs a proxy volume: editor
+    /// ray-picking now, frustum culling later. Zero-sized for an empty mesh.
+    core::vec3 boundsMin{0.0f, 0.0f, 0.0f};
+    core::vec3 boundsMax{0.0f, 0.0f, 0.0f};
+
+    core::vec3 boundsCenter() const { return (boundsMin + boundsMax) * 0.5f; }
+    /// Radius of the bounding sphere that encloses the local AABB.
+    float boundsRadius() const {
+        return core::length(boundsMax - boundsMin) * 0.5f;
+    }
 };
 
 /// Upload vertex/index data and return the resulting mesh.

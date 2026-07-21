@@ -18,6 +18,7 @@ using BufferHandle = core::Handle<struct BufferTag>;
 using ShaderHandle = core::Handle<struct ShaderTag>;
 using PipelineHandle = core::Handle<struct PipelineTag>;
 using TextureHandle = core::Handle<struct TextureTag>;
+using RenderTargetHandle = core::Handle<struct RenderTargetTag>;
 
 /// How a buffer's storage is used. Maps to immutable-storage flags in the GL
 /// backend: Static = upload once (flags 0); Dynamic = CPU may respecify later
@@ -117,6 +118,23 @@ struct TextureDesc {
     const void* data = nullptr;
     TextureFilter filter = TextureFilter::Linear;
     TextureWrap wrap = TextureWrap::Repeat;
+};
+
+/// Describes an offscreen render target: an FBO with a SAMPLEABLE color texture
+/// and an optional depth attachment. Rendering into one instead of the window
+/// is what lets a result be fed back as a texture — an editor viewport panel, or
+/// later a shadow map / post-process input.
+///
+/// The depth attachment is a renderbuffer (write-only, cheaper) rather than a
+/// texture, because nothing yet SAMPLES scene depth — picking is done CPU-side.
+/// When a pass needs to read depth (shadows), this grows a `depthSampleable`
+/// flag; until then, purpose-built means a renderbuffer.
+struct RenderTargetDesc {
+    int width = 0;
+    int height = 0;
+    TextureFormat colorFormat = TextureFormat::RGBA8;
+    bool depth = true; ///< attach a depth renderbuffer for depth-tested 3D
+    TextureFilter filter = TextureFilter::Linear; ///< how the color is sampled
 };
 
 /// Immutable draw-state bundle: which shader, the vertex input layout, the

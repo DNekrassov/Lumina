@@ -29,12 +29,23 @@ TEST_CASE("PipelineDesc defaults to opaque 3D state") {
     CHECK(desc.blend == BlendMode::None);
 }
 
+TEST_CASE("RenderTargetDesc defaults to a depth-backed RGBA8 target") {
+    // The editor viewport wants a sampleable color plus a depth buffer for the
+    // 3D pass; those are the defaults so a bare {width,height} desc just works.
+    RenderTargetDesc desc;
+    CHECK(desc.colorFormat == TextureFormat::RGBA8);
+    CHECK(desc.depth);
+    CHECK(desc.filter == TextureFilter::Linear);
+}
+
 TEST_CASE("resource handle tags are distinct, type-safe, and default-invalid") {
     // The phantom tags make each handle kind its own type at compile time.
     static_assert(!std::is_same_v<BufferHandle, ShaderHandle>);
     static_assert(!std::is_same_v<BufferHandle, PipelineHandle>);
     static_assert(!std::is_same_v<ShaderHandle, PipelineHandle>);
+    static_assert(!std::is_same_v<TextureHandle, RenderTargetHandle>);
 
     CHECK_FALSE(BufferHandle{}.isValid());
     CHECK_FALSE(ShaderHandle::invalid().isValid());
+    CHECK_FALSE(RenderTargetHandle{}.isValid());
 }

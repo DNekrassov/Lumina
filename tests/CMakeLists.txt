@@ -64,3 +64,10 @@ target_compile_definitions(overlay2d_tests PRIVATE
     LUMINA_ASSETS_DIR="${CMAKE_SOURCE_DIR}/assets"
 )
 add_test(NAME overlay2d_tests COMMAND overlay2d_tests)
+
+# Editor: CPU ray-vs-bounds picking. Pure value logic (unproject + ray/sphere +
+# nearest-node selection) exercised against a hand-built Scene — no window, no GL
+# context, no ImGui. The dockspace/viewport/gizmo path is demo-verified instead.
+add_executable(editor_tests editor_tests.cpp)
+target_link_libraries(editor_tests PRIVATE lumina_editor doctest::doctest)
+add_test(NAME editor_tests COMMAND editor_tests)

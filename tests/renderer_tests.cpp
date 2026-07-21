@@ -7,6 +7,7 @@
 #include "lumina/renderer/material.hpp"
 #include "lumina/renderer/mesh.hpp"
 
+#include <cmath>
 #include <cstddef>
 
 using namespace lumina;
@@ -24,6 +25,23 @@ bool approx(vec4 a, vec4 b, float eps = 1e-5f) {
 }
 
 } // namespace
+
+TEST_CASE("mesh bounds helpers derive a centre and radius from the AABB") {
+    // createMesh fills boundsMin/Max from the vertices; these helpers turn that
+    // AABB into the bounding sphere the editor's ray-picking uses.
+    renderer::Mesh mesh;
+    mesh.boundsMin = vec3{-1.0f, -2.0f, -3.0f};
+    mesh.boundsMax = vec3{1.0f, 2.0f, 3.0f};
+
+    CHECK(mesh.boundsCenter().x == doctest::Approx(0.0f));
+    CHECK(mesh.boundsCenter().y == doctest::Approx(0.0f));
+    CHECK(mesh.boundsCenter().z == doctest::Approx(0.0f));
+    // Half the diagonal of the 2x4x6 box: sqrt(4+16+36)/2.
+    CHECK(mesh.boundsRadius() == doctest::Approx(std::sqrt(56.0f) * 0.5f));
+
+    // A default (empty) mesh has zero-sized, harmless bounds.
+    CHECK(renderer::Mesh{}.boundsRadius() == doctest::Approx(0.0f));
+}
 
 TEST_CASE("camera view maps the eye to the view-space origin") {
     renderer::Camera camera;

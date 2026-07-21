@@ -31,6 +31,17 @@ struct GlTexture {
     int width = 0;
     int height = 0;
 };
+struct GlRenderTarget {
+    GLuint fbo = 0;
+    GLuint depthRbo = 0;   ///< 0 when the target has no depth attachment
+    TextureHandle color;   ///< the sampleable color attachment (lives in textures_)
+    int width = 0;
+    int height = 0;
+    // Kept so a resize can rebuild the attachments with the same properties.
+    TextureFormat colorFormat = TextureFormat::RGBA8;
+    bool depth = true;
+    TextureFilter filter = TextureFilter::Linear;
+};
 struct GlPipeline {
     GLuint vao = 0;
     GLuint program = 0;
@@ -95,6 +106,11 @@ public:
     ~GlDevice() override {
         // Sweep any resources the caller didn't explicitly destroy, so no GPU
         // object outlives the device. This is the slot-map's forEach in action.
+        // Render targets first: their color textures are swept with textures_.
+        renderTargets_.forEach([](GlRenderTarget& rt) {
+            if (rt.fbo != 0) glDeleteFramebuffers(1, &rt.fbo);
+            if (rt.depthRbo != 0) glDeleteRenderbuffers(1, &rt.depthRbo);
+        });
         pipelines_.forEach([](GlPipeline& p) { glDeleteVertexArrays(1, &p.vao); });
         programs_.forEach([](GlProgram& p) { glDeleteProgram(p.program); });
         buffers_.forEach([](GlBuffer& b) { glDeleteBuffers(1, &b.id); });
@@ -124,6 +140,24 @@ public:
     Extent2D framebufferSize() const override {
         const auto size = window_.framebufferSize();
         return Extent2D{size.width, size.height};
+    }
+
+    void beginRenderPass(RenderTargetHandle handle) override {
+        const GlRenderTarget* rt =
+            renderTargets_.get(handleCast<GlRenderTarget>(handle));
+        if (rt == nullptr) {
+            LUM_LOG_ERROR("beginRenderPass: invalid/stale render target");
+            return;
+        }
+        glBindFramebuffer(GL_FRAMEBUFFER, rt->fbo);
+        glViewport(0, 0, rt->width, rt->height);
+    }
+
+    void endRenderPass() override {
+        // Back to the window: same state beginFrame establishes.
+        const auto size = window_.framebufferSize();
+        glBindFramebuffer(GL_FRAMEBUFFER, 0);
+        glViewport(0, 0, size.width, size.height);
     }
 
     // --- resource creation --------------------------------------------------
@@ -167,6 +201,17 @@ public:
         return handleCast<TextureTag>(h);
     }
 
+    RenderTargetHandle createRenderTarget(const RenderTargetDesc& desc) override {
+        GlRenderTarget rt;
+        rt.colorFormat = desc.colorFormat;
+        rt.depth = desc.depth;
+        rt.filter = desc.filter;
+        if (!buildRenderTarget(rt, desc.width, desc.height)) {
+            return RenderTargetHandle::invalid(); // incomplete FBO; log emitted
+        }
+        return handleCast<RenderTargetTag>(renderTargets_.insert(rt));
+    }
+
     void updateBuffer(BufferHandle handle, const void* data, std::size_t size,
                       std::size_t offset) override {
         const GlBuffer* b = buffers_.get(handleCast<GlBuffer>(handle));
@@ -178,6 +223,31 @@ public:
         // otherwise its immutable storage has no GL_DYNAMIC_STORAGE_BIT.
         glNamedBufferSubData(b->id, static_cast<GLintptr>(offset),
                              static_cast<GLsizeiptr>(size), data);
+    }
+
+    void resizeRenderTarget(RenderTargetHandle handle, int width,
+                            int height) override {
+        GlRenderTarget* rt = renderTargets_.get(handleCast<GlRenderTarget>(handle));
+        if (rt == nullptr) {
+            LUM_LOG_ERROR("resizeRenderTarget: invalid/stale handle");
+            return;
+        }
+        if (rt->width == width && rt->height == height) {
+            return; // unchanged — avoid churning GL objects every frame
+        }
+        releaseRenderTargetGl(*rt);
+        buildRenderTarget(*rt, width, height); // reuses the stored format/depth
+    }
+
+    TextureHandle renderTargetColor(RenderTargetHandle handle) const override {
+        const GlRenderTarget* rt =
+            renderTargets_.get(handleCast<GlRenderTarget>(handle));
+        return rt ? rt->color : TextureHandle::invalid();
+    }
+
+    std::uint64_t nativeTextureId(TextureHandle handle) const override {
+        const GlTexture* t = textures_.get(handleCast<GlTexture>(handle));
+        return t ? static_cast<std::uint64_t>(t->id) : 0;
     }
 
     ShaderHandle createShader(const ShaderDesc& desc) override {
@@ -244,6 +314,13 @@ public:
         if (GlTexture* t = textures_.get(h)) {
             glDeleteTextures(1, &t->id);
             textures_.erase(h);
+        }
+    }
+    void destroyRenderTarget(RenderTargetHandle handle) override {
+        const auto h = handleCast<GlRenderTarget>(handle);
+        if (GlRenderTarget* rt = renderTargets_.get(h)) {
+            releaseRenderTargetGl(*rt); // fbo + depth rbo + color texture
+            renderTargets_.erase(h);
         }
     }
 
@@ -372,12 +449,74 @@ private:
         LUM_LOG_INFO("GL debug callback installed");
     }
 
+    /// (Re)create `rt`'s GL objects at `width`x`height` using its stored format,
+    /// depth flag and filter. Returns false (and cleans up) if the resulting FBO
+    /// is not complete. Shared by createRenderTarget and resizeRenderTarget.
+    bool buildRenderTarget(GlRenderTarget& rt, int width, int height) {
+        rt.width = width;
+        rt.height = height;
+
+        // Color is an ordinary sampleable texture (created via the normal path so
+        // it lives in textures_ and works with bindTexture / nativeTextureId).
+        // ClampToEdge so sampling the panel's edge does not wrap the far side in.
+        TextureDesc cd;
+        cd.width = width;
+        cd.height = height;
+        cd.format = rt.colorFormat;
+        cd.filter = rt.filter;
+        cd.wrap = TextureWrap::ClampToEdge;
+        rt.color = createTexture(cd);
+        const GlTexture* colorTex =
+            textures_.get(handleCast<GlTexture>(rt.color));
+
+        glCreateFramebuffers(1, &rt.fbo);
+        glNamedFramebufferTexture(rt.fbo, GL_COLOR_ATTACHMENT0, colorTex->id, 0);
+
+        if (rt.depth) {
+            // A renderbuffer, not a texture: depth is written for the depth test
+            // but nothing samples it (picking is CPU-side), so this is cheaper.
+            glCreateRenderbuffers(1, &rt.depthRbo);
+            glNamedRenderbufferStorage(rt.depthRbo, GL_DEPTH_COMPONENT24, width,
+                                       height);
+            glNamedFramebufferRenderbuffer(rt.fbo, GL_DEPTH_ATTACHMENT,
+                                           GL_RENDERBUFFER, rt.depthRbo);
+        }
+
+        const GLenum status =
+            glCheckNamedFramebufferStatus(rt.fbo, GL_FRAMEBUFFER);
+        if (status != GL_FRAMEBUFFER_COMPLETE) {
+            LUM_LOG_ERROR("render target incomplete (0x{:x}) at {}x{}",
+                          static_cast<unsigned>(status), width, height);
+            releaseRenderTargetGl(rt);
+            return false;
+        }
+        return true;
+    }
+
+    /// Delete a render target's GL objects (fbo, depth renderbuffer) and its
+    /// color texture, leaving the record zeroed so it can be rebuilt or erased.
+    void releaseRenderTargetGl(GlRenderTarget& rt) {
+        if (rt.fbo != 0) {
+            glDeleteFramebuffers(1, &rt.fbo);
+            rt.fbo = 0;
+        }
+        if (rt.depthRbo != 0) {
+            glDeleteRenderbuffers(1, &rt.depthRbo);
+            rt.depthRbo = 0;
+        }
+        if (rt.color.isValid()) {
+            destroyTexture(rt.color);
+            rt.color = TextureHandle::invalid();
+        }
+    }
+
     platform::IWindow& window_;
 
     core::SlotMap<GlBuffer> buffers_;
     core::SlotMap<GlProgram> programs_;
     core::SlotMap<GlPipeline> pipelines_;
     core::SlotMap<GlTexture> textures_;
+    core::SlotMap<GlRenderTarget> renderTargets_;
 
     // Current bound-pipeline state for immediate-mode draws.
     GLuint currentVao_ = 0;

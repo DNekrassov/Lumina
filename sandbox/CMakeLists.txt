@@ -9,6 +9,7 @@ add_subdirectory(m3a_lighting)   # Blinn-Phong lighting + materials via ForwardR
 add_subdirectory(m3b_gltf)       # async glTF loading: worker decode + upload queue
 add_subdirectory(m4_scene)       # scene graph hierarchy + live shader reload
 add_subdirectory(m5_hud)         # 2D HUD: SpriteBatch + text over the 3D scene
-#   ... (M2..M5 per docs/architecture.md)
+add_subdirectory(m6_editor)      # in-engine editor: viewport (render-to-texture) + gizmos
+#   ... (M2..M6 per docs/architecture.md)
 #
 # Added as milestones come online.

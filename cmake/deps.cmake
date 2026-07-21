@@ -53,12 +53,16 @@ FetchContent_Declare(glad
 )
 
 # ----------------------------------------------------------------------------
-# Dear ImGui v1.91.5 — debug UI. Ships no CMake of its own, so we fetch the
-# sources (populate only) and define our own `imgui` static target below.
+# Dear ImGui v1.91.5 (DOCKING branch) — debug UI + the editor's dockspace. Ships
+# no CMake of its own, so we fetch the sources (populate only) and define our own
+# `imgui` static target below. The docking branch is required for M6's editor:
+# ImGuiConfigFlags_DockingEnable / DockSpace live ONLY there, and they are in
+# CORE ImGui, so the editor stays above the RHI. Existing demos are unaffected —
+# docking is opt-in per context.
 # ----------------------------------------------------------------------------
 FetchContent_Declare(imgui
     GIT_REPOSITORY https://github.com/ocornut/imgui.git
-    GIT_TAG        v1.91.5
+    GIT_TAG        v1.91.5-docking
     GIT_SHALLOW    TRUE
 )
 
@@ -93,6 +97,19 @@ FetchContent_Declare(cgltf
     GIT_REPOSITORY https://github.com/jkuhlmann/cgltf.git
     GIT_TAG        v1.14
     GIT_SHALLOW    TRUE
+)
+
+# ----------------------------------------------------------------------------
+# ImGuizmo — transform gizmos (translate/rotate/scale) for the editor viewport.
+# Draws entirely through ImGui's draw list, so it includes NO GL header and sits
+# ABOVE the RHI, linked only by lumina_editor. Pinned to an exact commit for
+# reproducibility (upstream tags lag far behind ImGui's internal API, which
+# ImGuizmo depends on, so a recent commit is what actually pairs with the
+# docking build above).
+# ----------------------------------------------------------------------------
+FetchContent_Declare(imguizmo
+    GIT_REPOSITORY https://github.com/CedricGuillemet/ImGuizmo.git
+    GIT_TAG        dc25afb98bc3ebe00dfc9a23ba7235fead2ccb1d
 )
 
 FetchContent_MakeAvailable(glfw glad doctest)
@@ -143,6 +160,16 @@ target_link_libraries(imgui_backends
     PUBLIC imgui   # the backends implement against core ImGui
     PRIVATE glfw   # imgui_impl_glfw.cpp needs GLFW headers
 )
+
+# ImGuizmo: one TU (ImGuizmo.cpp) built against core ImGui. GL-free, so it is a
+# normal above-the-RHI library — linked by lumina_editor only.
+FetchContent_GetProperties(imguizmo)
+if(NOT imguizmo_POPULATED)
+    FetchContent_Populate(imguizmo)
+endif()
+add_library(imguizmo STATIC ${imguizmo_SOURCE_DIR}/src/ImGuizmo.cpp)
+target_include_directories(imguizmo PUBLIC ${imguizmo_SOURCE_DIR}/src)
+target_link_libraries(imguizmo PUBLIC imgui) # uses imgui.h + imgui_internal.h
 
 # ----------------------------------------------------------------------------
 # stb and cgltf are header-only with no usable build system of their own, so
