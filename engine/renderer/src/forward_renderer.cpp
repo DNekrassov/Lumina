@@ -44,9 +44,15 @@ void main() {
 }
 )";
 
-// The fragment body has MAX_POINT_LIGHTS prepended from the C++ constant, so
-// the shader's array size can never drift from LightsBlock's.
-constexpr const char* kFragmentBody = R"(
+// The built-in lit fragment shader. MAX_POINT_LIGHTS is injected after #version
+// by injectDefines(), so the array size can never drift from LightsBlock's.
+//
+// MATERIAL parameters are LOOSE uniforms (uBaseColor / uSpecularColor /
+// uShininess), not a UBO block: that is what lets reflectUniforms discover them
+// and the editor inspector auto-generate widgets. The engine's Frame/Lights/
+// Object blocks stay UBOs (their members report location -1 and are skipped by
+// reflection). Editing this file live still keeps the last-good shader on error.
+constexpr const char* kFragmentSrc = R"(#version 450 core
 in vec3 vWorldPos;
 in vec3 vNormal;
 in vec2 vUv;
@@ -62,10 +68,12 @@ layout(std140, binding = 1) uniform Lights {
     vec4 uPointPosition[MAX_POINT_LIGHTS];  // xyz position, w = range
     vec4 uPointColor[MAX_POINT_LIGHTS];     // xyz color, w = intensity
 };
-layout(std140, binding = 3) uniform MaterialBlock {
-    vec4 uBaseColor;   // xyz color
-    vec4 uSpecular;    // xyz specular color, w = shininess
-};
+
+// Material parameters — loose uniforms, so they reflect into the inspector.
+uniform vec3  uBaseColor;
+uniform vec3  uSpecularColor;
+uniform float uShininess;
+
 layout(binding = 0) uniform sampler2D uAlbedo;
 
 out vec4 fragColor;
@@ -76,10 +84,10 @@ out vec4 fragColor;
 vec3 shade(vec3 N, vec3 L, vec3 V, vec3 albedo, vec3 lightColor) {
     float diff = max(dot(N, L), 0.0);
     vec3  H    = normalize(L + V);
-    float spec = pow(max(dot(N, H), 0.0), max(uSpecular.w, 1.0));
+    float spec = pow(max(dot(N, H), 0.0), max(uShininess, 1.0));
     // A surface facing away from the light must not show a highlight.
     spec = diff > 0.0 ? spec : 0.0;
-    return lightColor * (albedo * diff + uSpecular.rgb * spec);
+    return lightColor * (albedo * diff + uSpecularColor * spec);
 }
 
 void main() {
@@ -88,7 +96,7 @@ void main() {
     vec3 N = normalize(vNormal);
     vec3 V = normalize(uCameraPos.xyz - vWorldPos);
 
-    vec3 albedo = texture(uAlbedo, vUv).rgb * uBaseColor.rgb;
+    vec3 albedo = texture(uAlbedo, vUv).rgb * uBaseColor;
     vec3 color  = uAmbient.rgb * albedo;
 
     if (uDirDirection.w > 0.5) {
@@ -115,11 +123,6 @@ void main() {
     fragColor = vec4(color, 1.0);
 }
 )";
-
-std::string buildFragmentSource() {
-    return std::string("#version 450 core\n#define MAX_POINT_LIGHTS ") +
-           std::to_string(LightSet::kMaxPointLights) + "\n" + kFragmentBody;
-}
 
 /// Read a whole file, or return nullopt if it cannot be opened.
 std::optional<std::string> readFile(const std::string& path) {
@@ -159,13 +162,15 @@ core::vec4 toVec4(core::vec3 v, float w) { return core::vec4{v, w}; }
 
 } // namespace
 
-bool ForwardRenderer::buildPipeline(const std::string& vertexSource,
-                                    const std::string& fragmentSource) {
-    // Build into LOCALS first. Nothing is swapped in until both the shader and
-    // the pipeline succeed, so a failed hot-reload leaves the running frame
-    // untouched instead of dropping to a black screen.
+bool ForwardRenderer::buildShaderRecord(const std::string& fragmentSource,
+                                        ShaderRecord& out) {
+    // Build into LOCALS first. Nothing is swapped into `out` until both the
+    // shader and the pipeline succeed, so a failed edit leaves the running frame
+    // untouched instead of dropping to a black screen. The vertex stage is always
+    // the standard one — only the fragment is authored (guaranteeing the
+    // transform is always correct). injectDefines supplies MAX_POINT_LIGHTS.
     const rhi::ShaderHandle shader =
-        device_.createShader({vertexSource, fragmentSource});
+        device_.createShader({kVertexSrc, injectDefines(fragmentSource)});
     if (!shader.isValid()) {
         return false;
     }
@@ -188,16 +193,75 @@ bool ForwardRenderer::buildPipeline(const std::string& vertexSource,
         return false;
     }
 
-    // Success: release the old pair and adopt the new one.
-    if (standardPipeline_.isValid()) {
-        device_.destroyPipeline(standardPipeline_);
+    // Success: release the record's previous program/pipeline and adopt the new
+    // ones. The record keeps its ShaderId, so every material using it stays valid.
+    if (out.pipeline.isValid()) {
+        device_.destroyPipeline(out.pipeline);
     }
-    if (standardShader_.isValid()) {
-        device_.destroyShader(standardShader_);
+    if (out.program.isValid()) {
+        device_.destroyShader(out.program);
     }
-    standardShader_ = shader;
-    standardPipeline_ = pipeline;
+    out.program = shader;
+    out.pipeline = pipeline;
+    out.fragmentSource = fragmentSource; // the raw (pre-inject) source, for editing
+    out.reflected = device_.reflectUniforms(shader);
+    out.locations.clear();
+    for (const rhi::UniformInfo& u : out.reflected) {
+        out.locations[u.name] = u.location;
+    }
     return true;
+}
+
+ForwardRenderer::ShaderRecord* ForwardRenderer::record(ShaderId id) {
+    return id < shaders_.size() ? &shaders_[id] : nullptr;
+}
+
+const ForwardRenderer::ShaderRecord*
+ForwardRenderer::record(ShaderId id) const {
+    return id < shaders_.size() ? &shaders_[id] : nullptr;
+}
+
+ShaderId ForwardRenderer::createShaderFromFragment(
+    const std::string& fragmentSource) {
+    ShaderRecord rec;
+    if (!buildShaderRecord(fragmentSource, rec)) {
+        LUM_LOG_ERROR("createShaderFromFragment failed to compile; "
+                      "falling back to the default shader");
+        return kDefaultShader;
+    }
+    shaders_.push_back(std::move(rec));
+    return static_cast<ShaderId>(shaders_.size() - 1);
+}
+
+bool ForwardRenderer::recompileShader(ShaderId id,
+                                      const std::string& fragmentSource) {
+    ShaderRecord* rec = record(id);
+    if (rec == nullptr) {
+        return false;
+    }
+    return buildShaderRecord(fragmentSource, *rec); // keeps last-good on failure
+}
+
+const std::vector<rhi::UniformInfo>&
+ForwardRenderer::shaderReflection(ShaderId id) const {
+    static const std::vector<rhi::UniformInfo> kEmpty;
+    const ShaderRecord* rec = record(id);
+    return rec ? rec->reflected : kEmpty;
+}
+
+const std::string& ForwardRenderer::shaderFragmentSource(ShaderId id) const {
+    static const std::string kEmpty;
+    const ShaderRecord* rec = record(id);
+    return rec ? rec->fragmentSource : kEmpty;
+}
+
+Material ForwardRenderer::makeMaterial(ShaderId id) const {
+    Material m;
+    m.shader = id;
+    for (const rhi::UniformInfo& u : shaderReflection(id)) {
+        m.params.push_back(defaultParamFor(u));
+    }
+    return m;
 }
 
 void ForwardRenderer::reloadShaders() {
@@ -205,18 +269,16 @@ void ForwardRenderer::reloadShaders() {
         return;
     }
 
-    const auto vertexSource = readFile(shaderPaths_.vertex);
+    // Only the fragment is authored/reloaded; the vertex stage is fixed.
     const auto fragmentSource = readFile(shaderPaths_.fragment);
-    if (!vertexSource || !fragmentSource) {
+    if (!fragmentSource) {
         reloadStatus_.state = ShaderReloadStatus::State::Failed;
         reloadStatus_.message = "could not read shader file";
-        LUM_LOG_ERROR("shader reload: cannot read {} / {}", shaderPaths_.vertex,
-                      shaderPaths_.fragment);
+        LUM_LOG_ERROR("shader reload: cannot read {}", shaderPaths_.fragment);
         return;
     }
 
-    if (buildPipeline(injectDefines(*vertexSource),
-                      injectDefines(*fragmentSource))) {
+    if (recompileShader(kDefaultShader, *fragmentSource)) {
         ++reloadStatus_.reloadCount;
         reloadStatus_.state = ShaderReloadStatus::State::Ok;
         reloadStatus_.message = "reloaded";
@@ -232,40 +294,39 @@ void ForwardRenderer::reloadShaders() {
 
 ForwardRenderer::ForwardRenderer(rhi::IDevice& device, ShaderPaths paths)
     : device_(device), shaderPaths_(std::move(paths)) {
+    shaders_.resize(1); // reserve slot 0 for the built-in lit shader
     bool built = false;
 
     if (!shaderPaths_.empty()) {
-        const auto vertexSource = readFile(shaderPaths_.vertex);
+        // Load the built-in shader's FRAGMENT from disk (the vertex is fixed) and
+        // watch it, so saving an edit applies live.
         const auto fragmentSource = readFile(shaderPaths_.fragment);
-        if (vertexSource && fragmentSource) {
-            built = buildPipeline(injectDefines(*vertexSource),
-                                  injectDefines(*fragmentSource));
+        if (fragmentSource) {
+            built = buildShaderRecord(*fragmentSource, shaders_[kDefaultShader]);
             if (built) {
                 reloadStatus_.state = ShaderReloadStatus::State::Ok;
                 reloadStatus_.message = "loaded from disk";
-                shaderWatcher_.watch(shaderPaths_.vertex);
                 shaderWatcher_.watch(shaderPaths_.fragment);
-                LUM_LOG_INFO("watching shaders: {} , {}", shaderPaths_.vertex,
-                             shaderPaths_.fragment);
+                LUM_LOG_INFO("watching shader: {}", shaderPaths_.fragment);
             }
         }
         if (!built) {
-            // Falling back keeps the engine usable when the files are missing
-            // or broken at startup, rather than refusing to run.
-            LUM_LOG_WARN("shader files unusable; falling back to embedded sources");
+            // Falling back keeps the engine usable when the file is missing or
+            // broken at startup, rather than refusing to run.
+            LUM_LOG_WARN("shader file unusable; falling back to embedded source");
             shaderPaths_ = ShaderPaths{};
         }
     }
 
     if (!built) {
-        built = buildPipeline(kVertexSrc, buildFragmentSource());
+        built = buildShaderRecord(kFragmentSrc, shaders_[kDefaultShader]);
         reloadStatus_.state = ShaderReloadStatus::State::Embedded;
         reloadStatus_.message = "using embedded shaders";
     }
     LUM_VERIFY(built, "standard lit shader failed to compile/link");
 
-    // All four blocks are Dynamic: every one is respecified at least once a
-    // frame (Object/Material once per draw).
+    // The engine blocks are Dynamic: Frame/Lights respecified once a frame,
+    // Object once per draw. (Material params are loose uniforms now, no UBO.)
     const auto makeUbo = [&](std::size_t size) {
         rhi::BufferDesc bd;
         bd.size = size;
@@ -284,7 +345,6 @@ ForwardRenderer::ForwardRenderer(rhi::IDevice& device, ShaderPaths paths)
     frameUbo_ = makeUbo(sizeof(gpu::FrameBlock));
     lightsUbo_ = makeUbo(sizeof(gpu::LightsBlock));
     objectUbo_ = makeUbo(sizeof(gpu::ObjectBlock));
-    materialUbo_ = makeUbo(sizeof(gpu::MaterialBlock));
 
     LUM_LOG_INFO("forward renderer ready (max {} point lights)",
                  LightSet::kMaxPointLights);
@@ -292,12 +352,17 @@ ForwardRenderer::ForwardRenderer(rhi::IDevice& device, ShaderPaths paths)
 
 ForwardRenderer::~ForwardRenderer() {
     device_.destroyTexture(whiteTexture_);
-    device_.destroyBuffer(materialUbo_);
     device_.destroyBuffer(objectUbo_);
     device_.destroyBuffer(lightsUbo_);
     device_.destroyBuffer(frameUbo_);
-    device_.destroyPipeline(standardPipeline_);
-    device_.destroyShader(standardShader_);
+    for (ShaderRecord& rec : shaders_) {
+        if (rec.pipeline.isValid()) {
+            device_.destroyPipeline(rec.pipeline);
+        }
+        if (rec.program.isValid()) {
+            device_.destroyShader(rec.program);
+        }
+    }
 }
 
 void ForwardRenderer::begin(const Camera& camera, const LightSet& lights) {
@@ -331,8 +396,8 @@ void ForwardRenderer::begin(const Camera& camera, const LightSet& lights) {
     }
     device_.updateBuffer(lightsUbo_, &block, sizeof(block));
 
-    // Frame and Lights stay bound for the whole frame; only Object/Material are
-    // rebound per draw.
+    // Frame and Lights stay bound for the whole frame; only Object is rebound
+    // per draw (material params are loose uniforms set per draw in end()).
     device_.bindUniformBuffer(frameUbo_, kFrameBinding);
     device_.bindUniformBuffer(lightsUbo_, kLightsBinding);
 }
@@ -344,24 +409,35 @@ void ForwardRenderer::submit(const Mesh& mesh, const Material& material,
 
 void ForwardRenderer::end() {
     for (const DrawItem& item : queue_) {
-        // A material may bring its own pipeline; otherwise use the standard one.
-        const rhi::PipelineHandle pipeline =
-            item.material.pipelineOverride.isValid()
-                ? item.material.pipelineOverride
-                : standardPipeline_;
-        device_.bindPipeline(pipeline);
+        // The material names its shader by stable id; fall back to the built-in
+        // one if the id is somehow stale.
+        const ShaderRecord* rec = record(item.material.shader);
+        if (rec == nullptr) {
+            rec = &shaders_[kDefaultShader];
+        }
+        device_.bindPipeline(rec->pipeline);
 
         const gpu::ObjectBlock object{item.transform,
                                       core::normalMatrix(item.transform)};
         device_.updateBuffer(objectUbo_, &object, sizeof(object));
-
-        const gpu::MaterialBlock material{
-            toVec4(item.material.baseColor, 1.0f),
-            toVec4(item.material.specularColor, item.material.shininess)};
-        device_.updateBuffer(materialUbo_, &material, sizeof(material));
-
         device_.bindUniformBuffer(objectUbo_, kObjectBinding);
-        device_.bindUniformBuffer(materialUbo_, kMaterialBinding);
+
+        // Material params -> loose uniforms, uploaded by reflected location.
+        // A param whose name the current shader lacks is simply skipped, so a
+        // material keeps working after its shader is edited to drop a uniform.
+        for (const MaterialParam& p : item.material.params) {
+            const auto it = rec->locations.find(p.name);
+            if (it == rec->locations.end()) {
+                continue;
+            }
+            if (p.type == rhi::UniformType::Int) {
+                const int iv = static_cast<int>(p.value.x);
+                device_.setUniform(it->second, p.type, &iv);
+            } else {
+                device_.setUniform(it->second, p.type, &p.value.x);
+            }
+        }
+
         // Always bind SOMETHING: the shader unconditionally samples uAlbedo,
         // so an untextured material must still get a valid texture bound.
         device_.bindTexture(item.material.albedo.isValid()

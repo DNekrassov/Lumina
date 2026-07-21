@@ -76,6 +76,12 @@ public:
     void bindTexture(rhi::TextureHandle handle, std::uint32_t) override {
         lastTexture_ = handle;
     }
+    std::vector<rhi::UniformInfo>
+    reflectUniforms(rhi::ShaderHandle) override {
+        return {};
+    }
+    void setUniform(int, rhi::UniformType, const void*) override {}
+    std::string lastShaderCompileLog() const override { return {}; }
     void draw(std::uint32_t, std::uint32_t) override {}
     void drawIndexed(std::uint32_t, std::uint32_t) override {
         draws.push_back(lastTexture_);

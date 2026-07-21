@@ -17,6 +17,14 @@ TEST_CASE("vertex format component counts and byte sizes") {
     CHECK(vertexFormatSize(VertexFormat::Float4) == 4 * sizeof(float));
 }
 
+TEST_CASE("uniform component counts drive how many values get uploaded") {
+    CHECK(uniformComponentCount(UniformType::Float) == 1);
+    CHECK(uniformComponentCount(UniformType::Vec2) == 2);
+    CHECK(uniformComponentCount(UniformType::Vec3) == 3);
+    CHECK(uniformComponentCount(UniformType::Vec4) == 4);
+    CHECK(uniformComponentCount(UniformType::Int) == 1);
+}
+
 TEST_CASE("PipelineDesc defaults to opaque 3D state") {
     // A default pipeline is the 3D case: depth tested and written, back-face
     // culled, and — the M5 addition — no blending. An overlay pipeline opts into

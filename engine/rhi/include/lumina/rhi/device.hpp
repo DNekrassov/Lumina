@@ -114,6 +114,25 @@ public:
     /// `layout(binding = slot) uniform sampler2D ...`.
     virtual void bindTexture(TextureHandle handle, std::uint32_t slot = 0) = 0;
 
+    // --- shader reflection + loose uniforms ---------------------------------
+    // The data-driven material path: discover a shader's editable parameters,
+    // then set them by location on the bound program. Block-backed UBO members
+    // (Frame/Lights/Object) report location -1 and are excluded, so this returns
+    // exactly the loose uniforms a shader author declared.
+
+    /// The active, settable loose uniforms of a shader program (value types
+    /// only; samplers and UBO-block members are excluded).
+    virtual std::vector<UniformInfo> reflectUniforms(ShaderHandle handle) = 0;
+
+    /// Set a loose uniform on the CURRENTLY BOUND pipeline's program. `data`
+    /// points to the value (1-4 floats, or 1 int) matching `type`.
+    virtual void setUniform(int location, UniformType type,
+                            const void* data) = 0;
+
+    /// Info log from the most recent createShader (compile/link diagnostics, or
+    /// empty on a clean compile). Lets an in-engine shader editor show errors.
+    virtual std::string lastShaderCompileLog() const = 0;
+
     /// Draw `vertexCount` vertices from the bound buffer, starting at
     /// `firstVertex`, using the current pipeline's topology.
     virtual void draw(std::uint32_t vertexCount,

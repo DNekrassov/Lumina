@@ -78,6 +78,12 @@ public:
     void bindIndexBuffer(rhi::BufferHandle, rhi::IndexType) override {}
     void bindUniformBuffer(rhi::BufferHandle, std::uint32_t) override {}
     void bindTexture(rhi::TextureHandle, std::uint32_t) override {}
+    std::vector<rhi::UniformInfo>
+    reflectUniforms(rhi::ShaderHandle) override {
+        return {};
+    }
+    void setUniform(int, rhi::UniformType, const void*) override {}
+    std::string lastShaderCompileLog() const override { return {}; }
     void draw(std::uint32_t, std::uint32_t) override {}
     void drawIndexed(std::uint32_t, std::uint32_t) override {}
 

@@ -3,9 +3,14 @@
 // Lumina standard lit shader — fragment stage (Blinn-Phong).
 //
 // Edit and save this file while a demo is running: it is watched and reloaded
-// live. If it fails to compile, the previously working shader keeps rendering
-// and the error is reported (see the console and the demo's HUD). Try changing
-// the ambient term or the specular exponent and watch it apply instantly.
+// live. You can also edit it from the in-engine Shader panel (M6+ editor). If it
+// fails to compile, the previously working shader keeps rendering and the error
+// is reported (console + the editor's inline log).
+//
+// MATERIAL parameters are LOOSE uniforms (uBaseColor / uSpecularColor /
+// uShininess) rather than a UBO block — that is what lets the engine reflect
+// them and auto-generate the inspector. Add your own `uniform` here and it shows
+// up as an editable widget on any material using this shader.
 //
 // MAX_POINT_LIGHTS is INJECTED by the C++ side after the #version line, from
 // renderer::LightSet::kMaxPointLights — do not define it here, or the array
@@ -26,10 +31,12 @@ layout(std140, binding = 1) uniform Lights {
     vec4 uPointPosition[MAX_POINT_LIGHTS];  // xyz position, w = range
     vec4 uPointColor[MAX_POINT_LIGHTS];     // xyz color, w = intensity
 };
-layout(std140, binding = 3) uniform MaterialBlock {
-    vec4 uBaseColor;   // xyz color
-    vec4 uSpecular;    // xyz specular color, w = shininess
-};
+
+// Material parameters — loose uniforms, reflected into the editor inspector.
+uniform vec3  uBaseColor;
+uniform vec3  uSpecularColor;
+uniform float uShininess;
+
 layout(binding = 0) uniform sampler2D uAlbedo;
 
 out vec4 fragColor;
@@ -40,10 +47,10 @@ out vec4 fragColor;
 vec3 shade(vec3 N, vec3 L, vec3 V, vec3 albedo, vec3 lightColor) {
     float diff = max(dot(N, L), 0.0);
     vec3  H    = normalize(L + V);
-    float spec = pow(max(dot(N, H), 0.0), max(uSpecular.w, 1.0));
+    float spec = pow(max(dot(N, H), 0.0), max(uShininess, 1.0));
     // A surface facing away from the light must not show a highlight.
     spec = diff > 0.0 ? spec : 0.0;
-    return lightColor * (albedo * diff + uSpecular.rgb * spec);
+    return lightColor * (albedo * diff + uSpecularColor * spec);
 }
 
 void main() {
@@ -52,7 +59,7 @@ void main() {
     vec3 N = normalize(vNormal);
     vec3 V = normalize(uCameraPos.xyz - vWorldPos);
 
-    vec3 albedo = texture(uAlbedo, vUv).rgb * uBaseColor.rgb;
+    vec3 albedo = texture(uAlbedo, vUv).rgb * uBaseColor;
     vec3 color  = uAmbient.rgb * albedo;
 
     if (uDirDirection.w > 0.5) {

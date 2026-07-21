@@ -212,7 +212,8 @@ public:
         for (const assets::ModelPart& part : model->parts) {
             renderer::Material material = part.material;
             if (overrideShininess_) {
-                material.shininess = shininess_;
+                material.set(renderer::kShininessParam,
+                             core::vec4{shininess_, 0.0f, 0.0f, 0.0f});
             }
             renderer_->submit(part.mesh, material, transform * part.worldTransform);
         }

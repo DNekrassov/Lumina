@@ -29,8 +29,10 @@ std::string programInfoLog(GLuint program) {
     return log;
 }
 
-/// Compile one shader stage. Returns 0 on failure (log emitted).
-GLuint compileStage(GLenum stage, const std::string& source, const char* label) {
+/// Compile one shader stage. Returns 0 on failure (log emitted; also copied to
+/// `outLog` if non-null so callers can surface it in a UI).
+GLuint compileStage(GLenum stage, const std::string& source, const char* label,
+                    std::string* outLog) {
     const GLuint shader = glCreateShader(stage);
     const char* src = source.c_str();
     glShaderSource(shader, 1, &src, nullptr);
@@ -39,7 +41,11 @@ GLuint compileStage(GLenum stage, const std::string& source, const char* label) 
     GLint ok = GL_FALSE;
     glGetShaderiv(shader, GL_COMPILE_STATUS, &ok);
     if (ok != GL_TRUE) {
-        LUM_LOG_ERROR("{} shader compile failed:\n{}", label, shaderInfoLog(shader));
+        const std::string log = shaderInfoLog(shader);
+        LUM_LOG_ERROR("{} shader compile failed:\n{}", label, log);
+        if (outLog != nullptr) {
+            *outLog = std::string(label) + " shader:\n" + log;
+        }
         glDeleteShader(shader);
         return 0;
     }
@@ -49,12 +55,17 @@ GLuint compileStage(GLenum stage, const std::string& source, const char* label) 
 } // namespace
 
 GLuint compileProgram(const std::string& vertexSource,
-                      const std::string& fragmentSource) {
-    const GLuint vs = compileStage(GL_VERTEX_SHADER, vertexSource, "vertex");
+                      const std::string& fragmentSource, std::string* outLog) {
+    if (outLog != nullptr) {
+        outLog->clear(); // empty log == clean build
+    }
+    const GLuint vs =
+        compileStage(GL_VERTEX_SHADER, vertexSource, "vertex", outLog);
     if (vs == 0) {
         return 0;
     }
-    const GLuint fs = compileStage(GL_FRAGMENT_SHADER, fragmentSource, "fragment");
+    const GLuint fs =
+        compileStage(GL_FRAGMENT_SHADER, fragmentSource, "fragment", outLog);
     if (fs == 0) {
         glDeleteShader(vs);
         return 0;
@@ -73,7 +84,11 @@ GLuint compileProgram(const std::string& vertexSource,
     GLint ok = GL_FALSE;
     glGetProgramiv(program, GL_LINK_STATUS, &ok);
     if (ok != GL_TRUE) {
-        LUM_LOG_ERROR("shader link failed:\n{}", programInfoLog(program));
+        const std::string log = programInfoLog(program);
+        LUM_LOG_ERROR("shader link failed:\n{}", log);
+        if (outLog != nullptr) {
+            *outLog = "link:\n" + log;
+        }
         glDeleteProgram(program);
         return 0;
     }

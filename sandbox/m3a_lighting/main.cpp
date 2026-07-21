@@ -159,36 +159,37 @@ public:
 
         renderer_->begin(camera_, lights_);
 
-        renderer::Material base;
-        base.albedo = albedo_;
-        base.shininess = shininess_;
+        // A data-driven standard material per object; the factory mirrors the
+        // built-in lit shader's loose uniforms.
+        const auto mat = [&](vec3 baseColor, vec3 specular, float shininess) {
+            return renderer::standardMaterial(baseColor, specular, shininess,
+                                              albedo_);
+        };
 
         // 1) Floor slab — a broad surface makes point-light falloff obvious.
-        renderer::Material floorMat = base;
-        floorMat.baseColor = vec3{0.55f, 0.57f, 0.62f};
-        floorMat.specularColor = vec3{0.2f, 0.2f, 0.2f};
-        renderer_->submit(cube_, floorMat,
+        renderer_->submit(cube_,
+                          mat(vec3{0.55f, 0.57f, 0.62f}, vec3{0.2f, 0.2f, 0.2f},
+                              shininess_),
                           core::translate({0.0f, -1.3f, 0.0f}) *
                               core::scale({8.0f, 0.2f, 8.0f}));
 
         // 2) Spinning centre cube.
-        renderer::Material centreMat = base;
-        centreMat.baseColor = vec3{0.9f, 0.85f, 0.8f};
-        renderer_->submit(cube_, centreMat, core::toMat4(spin_));
+        renderer_->submit(cube_,
+                          mat(vec3{0.9f, 0.85f, 0.8f}, vec3{1, 1, 1}, shininess_),
+                          core::toMat4(spin_));
 
         // 3) NON-UNIFORMLY scaled pillar — the case that proves the normal
         //    matrix: with a plain model matrix its shading would be visibly wrong.
-        renderer::Material pillarMat = base;
-        pillarMat.baseColor = vec3{0.85f, 0.45f, 0.45f};
-        renderer_->submit(cube_, pillarMat,
+        renderer_->submit(cube_,
+                          mat(vec3{0.85f, 0.45f, 0.45f}, vec3{1, 1, 1},
+                              shininess_),
                           core::translate({-2.4f, -0.15f, 0.0f}) *
                               core::scale({0.5f, 1.8f, 0.5f}));
 
         // 4) Tilted glossy cube.
-        renderer::Material glossyMat = base;
-        glossyMat.baseColor = vec3{0.45f, 0.75f, 0.55f};
-        glossyMat.shininess = shininess_ * 4.0f;
-        renderer_->submit(cube_, glossyMat,
+        renderer_->submit(cube_,
+                          mat(vec3{0.45f, 0.75f, 0.55f}, vec3{1, 1, 1},
+                              shininess_ * 4.0f),
                           core::translate({2.3f, -0.4f, 0.4f}) *
                               core::rotate(core::radians(35.0f), {0, 1, 0}) *
                               core::scale({0.8f, 0.8f, 0.8f}));

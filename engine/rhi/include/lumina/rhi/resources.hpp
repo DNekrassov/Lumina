@@ -39,6 +39,32 @@ constexpr std::uint32_t vertexFormatComponents(VertexFormat format) {
     return 0;
 }
 
+/// Scalar/vector types a shader uniform can be reflected as and set to. Only the
+/// value types a material parameter uses — samplers and matrices are handled by
+/// the engine's own binds, not exposed as editable material params.
+enum class UniformType { Float, Vec2, Vec3, Vec4, Int };
+
+/// Number of 4-byte components a UniformType occupies (Int counts as 1).
+constexpr std::uint32_t uniformComponentCount(UniformType type) {
+    switch (type) {
+    case UniformType::Float: return 1;
+    case UniformType::Vec2:  return 2;
+    case UniformType::Vec3:  return 3;
+    case UniformType::Vec4:  return 4;
+    case UniformType::Int:   return 1;
+    }
+    return 0;
+}
+
+/// One reflected shader uniform: its GLSL name, value type, and the location to
+/// set it at. Returned by IDevice::reflectUniforms so a material inspector can
+/// auto-generate a widget per parameter and the renderer can upload by location.
+struct UniformInfo {
+    std::string name;
+    UniformType type = UniformType::Float;
+    int location = -1;
+};
+
 /// Size in bytes of a vertex format.
 constexpr std::size_t vertexFormatSize(VertexFormat format) {
     return vertexFormatComponents(format) * sizeof(float);

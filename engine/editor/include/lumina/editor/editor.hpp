@@ -2,9 +2,16 @@
 
 #include "lumina/core/math/math.hpp"
 #include "lumina/renderer/camera.hpp"
+#include "lumina/renderer/material.hpp" // renderer::ShaderId
 #include "lumina/rhi/device.hpp"
 #include "lumina/rhi/resources.hpp"
 #include "lumina/scene/scene.hpp"
+
+#include <string>
+
+namespace lumina::renderer {
+class ForwardRenderer;
+}
 
 namespace lumina::editor {
 
@@ -44,9 +51,10 @@ public:
 
     /// Lay out the editor for this frame. Call INSIDE the ImGui frame. Sets the
     /// camera's aspect to the viewport, mutates the scene through the inspector
-    /// and gizmo, and updates the selection from hierarchy clicks / viewport
-    /// picking.
-    void draw(scene::Scene& scene, renderer::Camera& camera);
+    /// and gizmo, updates the selection, and (via `renderer`) drives the reflected
+    /// material inspector and the live shader editor.
+    void draw(scene::Scene& scene, renderer::Camera& camera,
+              renderer::ForwardRenderer& renderer);
 
     /// The offscreen target the host should render the scene into this frame,
     /// sized to the viewport panel (see the class contract).
@@ -65,7 +73,9 @@ private:
     void buildDefaultLayout(unsigned int dockspaceId);
     void drawHierarchy(scene::Scene& scene);
     void drawHierarchyNode(scene::Scene& scene, scene::NodeHandle handle);
-    void drawInspector(scene::Scene& scene);
+    void drawInspector(scene::Scene& scene, renderer::ForwardRenderer& renderer);
+    void drawShaderPanel(scene::Scene& scene,
+                         renderer::ForwardRenderer& renderer);
     void drawViewport(scene::Scene& scene, renderer::Camera& camera);
 
     rhi::IDevice& device_;
@@ -76,6 +86,12 @@ private:
     GizmoOp gizmoOp_ = GizmoOp::Translate;
     bool gizmoWorldSpace_ = false; ///< false = local space, true = world space
     bool layoutInitialized_ = false; ///< default dock layout built on first draw
+
+    // Shader editor panel state.
+    std::string shaderSource_;  ///< the editable fragment source
+    std::string shaderStatus_;  ///< last compile outcome, shown inline
+    renderer::ShaderId shaderPanelShader_ = renderer::kDefaultShader;
+    bool shaderPanelLoaded_ = false; ///< source loaded for the current shader
 
     // A hierarchy drag-drop reparent is recorded here and applied AFTER the tree
     // is walked: setParent() mutates children vectors, which would invalidate the

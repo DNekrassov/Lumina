@@ -248,6 +248,7 @@ The engine is proven incrementally; every milestone is a demoable portfolio arti
 - **M4 — Scene + hot-reload:** multi-node scene graph; edit a shader file and see it reload live. *Proves* scene graph + resource hot-reload.
 - **M5 — 2D HUD:** FPS text + a sprite in the ortho overlay pass over the 3D scene. *Proves* the 2D overlay + compositing.
 - **M6 — Editor foundation:** a dockable editor with the scene rendered into a viewport render target, a hierarchy/inspector, click-picking and transform gizmos. *Proves* offscreen render targets (RHI) + tooling that stays entirely above the RHI. First milestone of the post-v1 platform track.
+- **M7 — Data-driven materials + shader editor:** a material is {a shader} + {named parameter values}; the built-in and authored shaders expose their params as LOOSE uniforms, discovered by reflection, so the inspector auto-generates a widget per param and the Shader panel edits GLSL live (last-good kept on error). *Proves* shader reflection (RHI) + a data-driven material system. Visuals now arrive as authored content rather than renderer rewrites.
 
 Run each demo, confirm the visual/behavioral result, and add a unit test per module (math ops, transform
 composition, handle/generation lifetime, resource-cache dedup) with doctest/Catch2.

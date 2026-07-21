@@ -11,7 +11,10 @@
 // The ONE place (with its sibling gl_debug_ui.cpp) allowed to include GL.
 #include <glad/gl.h>
 
+#include <algorithm>
 #include <cstdint>
+#include <string>
+#include <vector>
 
 namespace lumina::rhi {
 
@@ -60,6 +63,20 @@ struct GlPipeline {
 template <class ToTag, class FromTag>
 core::Handle<ToTag> handleCast(core::Handle<FromTag> h) {
     return core::Handle<ToTag>{h.index, h.generation};
+}
+
+/// Map a GL uniform type to the RHI's editable value types. Returns false for
+/// samplers, matrices, bools and anything else that is not a material value
+/// parameter — those are excluded from reflection.
+bool glTypeToUniformType(GLenum glType, UniformType& out) {
+    switch (glType) {
+    case GL_FLOAT:      out = UniformType::Float; return true;
+    case GL_FLOAT_VEC2: out = UniformType::Vec2;  return true;
+    case GL_FLOAT_VEC3: out = UniformType::Vec3;  return true;
+    case GL_FLOAT_VEC4: out = UniformType::Vec4;  return true;
+    case GL_INT:        out = UniformType::Int;   return true;
+    default:            return false;
+    }
 }
 
 core::LogLevel severityToLevel(GLenum severity) {
@@ -251,10 +268,10 @@ public:
     }
 
     ShaderHandle createShader(const ShaderDesc& desc) override {
-        const GLuint program =
-            gl::compileProgram(desc.vertexSource, desc.fragmentSource);
+        const GLuint program = gl::compileProgram(
+            desc.vertexSource, desc.fragmentSource, &lastCompileLog_);
         if (program == 0) {
-            return ShaderHandle::invalid(); // compile/link failed; log emitted
+            return ShaderHandle::invalid(); // compile/link failed; log captured
         }
         return handleCast<ShaderTag>(programs_.insert(GlProgram{program}));
     }
@@ -408,6 +425,62 @@ public:
         glBindTextureUnit(slot, t->id);
     }
 
+    std::vector<UniformInfo> reflectUniforms(ShaderHandle handle) override {
+        std::vector<UniformInfo> out;
+        const GlProgram* prog = programs_.get(handleCast<GlProgram>(handle));
+        if (prog == nullptr) {
+            LUM_LOG_ERROR("reflectUniforms: invalid/stale shader handle");
+            return out;
+        }
+
+        GLint count = 0;
+        glGetProgramiv(prog->program, GL_ACTIVE_UNIFORMS, &count);
+        GLint maxNameLen = 0;
+        glGetProgramiv(prog->program, GL_ACTIVE_UNIFORM_MAX_LENGTH, &maxNameLen);
+        std::string nameBuf(static_cast<std::size_t>(std::max(maxNameLen, 1)),
+                            '\0');
+
+        for (GLint i = 0; i < count; ++i) {
+            GLsizei len = 0;
+            GLint size = 0;
+            GLenum glType = 0;
+            glGetActiveUniform(prog->program, static_cast<GLuint>(i), maxNameLen,
+                               &len, &size, &glType, nameBuf.data());
+            std::string name(nameBuf.data(), static_cast<std::size_t>(len));
+            // An array uniform is reported as "uFoo[0]"; key it by the base name.
+            if (const auto b = name.find('['); b != std::string::npos) {
+                name.resize(b);
+            }
+
+            UniformType type;
+            if (!glTypeToUniformType(glType, type)) {
+                continue; // sampler / matrix / bool — not an editable value param
+            }
+            const GLint loc = glGetUniformLocation(prog->program, name.c_str());
+            if (loc < 0) {
+                continue; // location -1 => backed by a UBO block (engine-managed)
+            }
+            out.push_back(UniformInfo{std::move(name), type, loc});
+        }
+        return out;
+    }
+
+    void setUniform(int location, UniformType type, const void* data) override {
+        // Operates on the program made current by the last bindPipeline.
+        const auto* f = static_cast<const float*>(data);
+        switch (type) {
+        case UniformType::Float: glUniform1f(location, f[0]); break;
+        case UniformType::Vec2:  glUniform2fv(location, 1, f); break;
+        case UniformType::Vec3:  glUniform3fv(location, 1, f); break;
+        case UniformType::Vec4:  glUniform4fv(location, 1, f); break;
+        case UniformType::Int:
+            glUniform1i(location, *static_cast<const int*>(data));
+            break;
+        }
+    }
+
+    std::string lastShaderCompileLog() const override { return lastCompileLog_; }
+
     void draw(std::uint32_t vertexCount, std::uint32_t firstVertex) override {
         glDrawArrays(currentTopology_, static_cast<GLint>(firstVertex),
                      static_cast<GLsizei>(vertexCount));
@@ -517,6 +590,9 @@ private:
     core::SlotMap<GlPipeline> pipelines_;
     core::SlotMap<GlTexture> textures_;
     core::SlotMap<GlRenderTarget> renderTargets_;
+
+    /// Info log from the most recent createShader, for an editor to display.
+    std::string lastCompileLog_;
 
     // Current bound-pipeline state for immediate-mode draws.
     GLuint currentVao_ = 0;

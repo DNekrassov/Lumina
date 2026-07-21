@@ -1,6 +1,7 @@
 #include "lumina/editor/editor.hpp"
 
 #include "lumina/editor/picking.hpp"
+#include "lumina/renderer/forward_renderer.hpp"
 
 // imgui.h MUST precede ImGuizmo.h: ImGuizmo uses ImGui types (ImVec2, ImU32,
 // ImDrawList, ...) without including ImGui itself.
@@ -8,6 +9,8 @@
 // The DockBuilder API used for the default panel layout lives in the internal
 // header. It is stable enough for editor tooling and stays above the RHI.
 #include <imgui_internal.h>
+// std::string overloads for ImGui::InputText (the shader source editor).
+#include <imgui_stdlib.h>
 
 #include <ImGuizmo.h>
 
@@ -27,6 +30,52 @@ ImGuizmo::OPERATION toGizmoOperation(GizmoOp op) {
     return ImGuizmo::TRANSLATE;
 }
 
+/// Render the right widget for a material parameter, editing its value in place.
+void drawParamWidget(renderer::MaterialParam& p) {
+    const char* label = p.name.c_str();
+    switch (p.type) {
+    case rhi::UniformType::Float:
+        ImGui::DragFloat(label, &p.value.x, 0.01f);
+        break;
+    case rhi::UniformType::Vec2:
+        ImGui::DragFloat2(label, &p.value.x, 0.01f);
+        break;
+    case rhi::UniformType::Vec3:
+        if (p.asColor) {
+            ImGui::ColorEdit3(label, &p.value.x);
+        } else {
+            ImGui::DragFloat3(label, &p.value.x, 0.01f);
+        }
+        break;
+    case rhi::UniformType::Vec4:
+        if (p.asColor) {
+            ImGui::ColorEdit4(label, &p.value.x);
+        } else {
+            ImGui::DragFloat4(label, &p.value.x, 0.01f);
+        }
+        break;
+    case rhi::UniformType::Int: {
+        int iv = static_cast<int>(p.value.x);
+        if (ImGui::DragInt(label, &iv)) {
+            p.value.x = static_cast<float>(iv);
+        }
+        break;
+    }
+    }
+}
+
+/// Add any reflected uniform the material lacks (with a default value), so
+/// editing a shader to introduce a uniform makes it appear in the inspector.
+/// Existing params keep their values (matched by name).
+void reconcileParams(renderer::Material& material,
+                     const std::vector<rhi::UniformInfo>& reflected) {
+    for (const rhi::UniformInfo& u : reflected) {
+        if (material.find(u.name) == nullptr) {
+            material.params.push_back(renderer::defaultParamFor(u));
+        }
+    }
+}
+
 } // namespace
 
 Editor::Editor(rhi::IDevice& device) : device_(device) {
@@ -43,7 +92,8 @@ Editor::Editor(rhi::IDevice& device) : device_(device) {
 
 Editor::~Editor() { device_.destroyRenderTarget(viewportRt_); }
 
-void Editor::draw(scene::Scene& scene, renderer::Camera& camera) {
+void Editor::draw(scene::Scene& scene, renderer::Camera& camera,
+                  renderer::ForwardRenderer& renderer) {
     ImGuizmo::BeginFrame();
     // A full-window dockspace so the panels can be arranged, resized and torn.
     const ImGuiID dockspaceId = ImGui::DockSpaceOverViewport();
@@ -53,7 +103,8 @@ void Editor::draw(scene::Scene& scene, renderer::Camera& camera) {
     }
 
     drawHierarchy(scene);
-    drawInspector(scene);
+    drawInspector(scene, renderer);
+    drawShaderPanel(scene, renderer);
     drawViewport(scene, camera);
 }
 
@@ -72,6 +123,7 @@ void Editor::buildDefaultLayout(unsigned int dockspaceId) {
 
     ImGui::DockBuilderDockWindow("Hierarchy", left);
     ImGui::DockBuilderDockWindow("Inspector", right);
+    ImGui::DockBuilderDockWindow("Shader", right); // tabbed with the Inspector
     ImGui::DockBuilderDockWindow("Viewport", center);
     ImGui::DockBuilderFinish(dockspaceId);
 }
@@ -148,7 +200,8 @@ void Editor::drawHierarchyNode(scene::Scene& scene, scene::NodeHandle handle) {
 
 // --------------------------------------------------------------- inspector --
 
-void Editor::drawInspector(scene::Scene& scene) {
+void Editor::drawInspector(scene::Scene& scene,
+                           renderer::ForwardRenderer& renderer) {
     ImGui::Begin("Inspector");
 
     scene::Node* node = scene.node(selected_);
@@ -173,6 +226,18 @@ void Editor::drawInspector(scene::Scene& scene) {
         scene.setTransform(selected_, t);
     }
 
+    // Material: auto-generated from the shader's reflected loose uniforms. The
+    // widgets edit the Material's values in place, so the change is live.
+    if (node->mesh.has_value()) {
+        ImGui::SeparatorText("Material");
+        renderer::Material& material = node->mesh->material;
+        reconcileParams(material, renderer.shaderReflection(material.shader));
+        ImGui::Text("shader #%u", material.shader);
+        for (renderer::MaterialParam& p : material.params) {
+            drawParamWidget(p);
+        }
+    }
+
     ImGui::Separator();
     ImGui::TextUnformatted("Gizmo");
     int op = static_cast<int>(gizmoOp_);
@@ -183,6 +248,63 @@ void Editor::drawInspector(scene::Scene& scene) {
     ImGui::RadioButton("Scale", &op, 2);
     gizmoOp_ = static_cast<GizmoOp>(op);
     ImGui::Checkbox("World space", &gizmoWorldSpace_);
+
+    ImGui::End();
+}
+
+// ------------------------------------------------------------- shader panel --
+
+void Editor::drawShaderPanel(scene::Scene& scene,
+                             renderer::ForwardRenderer& renderer) {
+    ImGui::Begin("Shader");
+
+    scene::Node* node = scene.node(selected_);
+    if (node == nullptr || !node->mesh.has_value()) {
+        ImGui::TextUnformatted("Select an object to edit its shader.");
+        shaderPanelLoaded_ = false;
+        ImGui::End();
+        return;
+    }
+
+    // (Re)load the source into the edit buffer when the selected shader changes,
+    // so switching objects shows the right source.
+    const renderer::ShaderId sid = node->mesh->material.shader;
+    if (!shaderPanelLoaded_ || sid != shaderPanelShader_) {
+        shaderSource_ = renderer.shaderFragmentSource(sid);
+        shaderPanelShader_ = sid;
+        shaderPanelLoaded_ = true;
+        shaderStatus_.clear();
+    }
+
+    ImGui::Text("Fragment shader #%u", sid);
+    ImGui::SameLine();
+    if (ImGui::Button("Compile")) {
+        // recompileShader keeps the last-good program on failure; the error log
+        // comes straight from the GL compile.
+        if (renderer.recompileShader(sid, shaderSource_)) {
+            shaderStatus_ = "compiled OK";
+        } else {
+            const std::string log = device_.lastShaderCompileLog();
+            shaderStatus_ = log.empty() ? "compile failed" : log;
+        }
+    }
+
+    // AllowTabInput so GLSL stays indentable. Leaves room for the status line.
+    ImGui::InputTextMultiline("##shadersrc", &shaderSource_,
+                              ImVec2(-1.0f, -ImGui::GetTextLineHeight() * 6.0f),
+                              ImGuiInputTextFlags_AllowTabInput);
+
+    if (shaderStatus_.empty()) {
+        ImGui::TextDisabled("Edit, then Compile. A broken shader keeps the last "
+                            "working one and shows the error here.");
+    } else {
+        const bool ok = shaderStatus_ == "compiled OK";
+        ImGui::PushStyleColor(ImGuiCol_Text,
+                              ok ? ImVec4(0.55f, 0.95f, 0.6f, 1.0f)
+                                 : ImVec4(1.0f, 0.5f, 0.4f, 1.0f));
+        ImGui::TextWrapped("%s", shaderStatus_.c_str());
+        ImGui::PopStyleColor();
+    }
 
     ImGui::End();
 }

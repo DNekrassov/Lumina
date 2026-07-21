@@ -90,13 +90,15 @@ ModelHandle ResourceManager::loadModel(const std::string& path) {
             for (const auto& [meshData, materialData] : decoded->parts) {
                 ModelPart part;
                 part.mesh = uploadMesh(device, meshData);
-                part.material.baseColor = materialData.baseColor;
-                part.material.specularColor = materialData.specularColor;
-                part.material.shininess = materialData.shininess;
-                part.material.albedo =
+                const rhi::TextureHandle albedo =
                     materialData.baseColorImage.has_value()
                         ? uploadImage(device, *materialData.baseColorImage)
                         : whiteTexture(device);
+                // Build the data-driven material from the decoded PBR-derived
+                // values — the factory needs no GL, so this stays upload-safe.
+                part.material = renderer::standardMaterial(
+                    materialData.baseColor, materialData.specularColor,
+                    materialData.shininess, albedo);
                 asset->model.parts.push_back(part);
             }
 

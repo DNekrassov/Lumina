@@ -6,6 +6,7 @@
 add_library(lumina_renderer
     src/camera.cpp
     src/mesh.cpp
+    src/material.cpp
     src/forward_renderer.cpp
 )
 

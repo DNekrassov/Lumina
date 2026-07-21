@@ -101,15 +101,15 @@ TEST_CASE("setAspect updates the projection and is a no-op when unchanged") {
 TEST_CASE("GPU uniform blocks satisfy std140 size rules") {
     using namespace lumina::renderer::gpu;
 
+    // Material is no longer a UBO block — its params are loose uniforms — so only
+    // the engine-owned blocks are checked here.
     CHECK(sizeof(FrameBlock) % 16 == 0);
     CHECK(sizeof(LightsBlock) % 16 == 0);
     CHECK(sizeof(ObjectBlock) % 16 == 0);
-    CHECK(sizeof(MaterialBlock) % 16 == 0);
 
     // Exact sizes, so an accidentally added/reordered member is caught.
-    CHECK(sizeof(FrameBlock) == 64 + 16);    // mat4 + vec4
-    CHECK(sizeof(ObjectBlock) == 64 + 64);   // two mat4
-    CHECK(sizeof(MaterialBlock) == 16 + 16); // two vec4
+    CHECK(sizeof(FrameBlock) == 64 + 16);  // mat4 + vec4
+    CHECK(sizeof(ObjectBlock) == 64 + 64); // two mat4
 
     // Both shader stages declare the Frame block, so their layouts must agree
     // exactly or GL rejects the program with a block-mismatch error.
@@ -159,10 +159,74 @@ TEST_CASE("LightSet clamps point lights to the shader's fixed array size") {
           lumina::renderer::LightSet::kMaxPointLights);
 }
 
-TEST_CASE("a default Material uses the renderer's standard pipeline") {
-    const lumina::renderer::Material material;
-    CHECK_FALSE(material.pipelineOverride.isValid());
-    CHECK(material.shininess == doctest::Approx(32.0f));
+TEST_CASE("standardMaterial builds the built-in shader's named params") {
+    using namespace lumina::renderer;
+    const Material m = standardMaterial(vec3{0.2f, 0.4f, 0.6f},
+                                        vec3{1.0f, 1.0f, 1.0f}, 48.0f);
+
+    CHECK(m.shader == kDefaultShader);
+    REQUIRE(m.params.size() == 3);
+
+    // Params mirror the loose uniforms the lit shader declares, by name + type.
+    const MaterialParam* base = m.find(kBaseColorParam);
+    REQUIRE(base != nullptr);
+    CHECK(base->type == rhi::UniformType::Vec3);
+    CHECK(base->asColor); // colours get a picker in the inspector
+    CHECK(base->value.x == doctest::Approx(0.2f));
+    CHECK(base->value.z == doctest::Approx(0.6f));
+
+    const MaterialParam* shininess = m.find(kShininessParam);
+    REQUIRE(shininess != nullptr);
+    CHECK(shininess->type == rhi::UniformType::Float);
+    CHECK_FALSE(shininess->asColor);
+    CHECK(shininess->value.x == doctest::Approx(48.0f));
+
+    CHECK(m.find("uNope") == nullptr);
+}
+
+TEST_CASE("Material::set updates an existing param and ignores unknown names") {
+    using namespace lumina::renderer;
+    Material m = standardMaterial();
+
+    m.set(kShininessParam, vec4{128.0f, 0.0f, 0.0f, 0.0f});
+    CHECK(m.find(kShininessParam)->value.x == doctest::Approx(128.0f));
+
+    // Setting a name the shader has no param for is a harmless no-op (does not
+    // create a stray param), so a material stays in sync with its shader.
+    const std::size_t before = m.params.size();
+    m.set("uDoesNotExist", vec4{1.0f, 1.0f, 1.0f, 1.0f});
+    CHECK(m.params.size() == before);
+}
+
+TEST_CASE("colour-name heuristic decides picker vs drag widgets") {
+    using namespace lumina::renderer;
+    CHECK(isColorParamName("uBaseColor"));
+    CHECK(isColorParamName("uRimColour"));
+    CHECK(isColorParamName("tint_color"));
+    CHECK_FALSE(isColorParamName("uShininess"));
+    CHECK_FALSE(isColorParamName("uRimPower"));
+}
+
+TEST_CASE("defaultParamFor turns a reflected uniform into an editable param") {
+    using namespace lumina::renderer;
+
+    // A colour vec3 -> colour-hinted param the inspector shows as a picker.
+    const MaterialParam colour =
+        defaultParamFor(rhi::UniformInfo{"uRimColor", rhi::UniformType::Vec3, 7});
+    CHECK(colour.name == "uRimColor");
+    CHECK(colour.type == rhi::UniformType::Vec3);
+    CHECK(colour.asColor);
+
+    // A scalar -> plain drag, never a colour, whatever the name.
+    const MaterialParam scalar =
+        defaultParamFor(rhi::UniformInfo{"uRimPower", rhi::UniformType::Float, 8});
+    CHECK(scalar.type == rhi::UniformType::Float);
+    CHECK_FALSE(scalar.asColor);
+
+    // Only vec3/vec4 can be colours — a "color" float stays a scalar.
+    const MaterialParam oddball = defaultParamFor(
+        rhi::UniformInfo{"uColorAmount", rhi::UniformType::Float, 9});
+    CHECK_FALSE(oddball.asColor);
 }
 
 TEST_CASE("perspective divide shrinks distant geometry") {

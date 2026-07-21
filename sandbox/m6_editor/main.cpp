@@ -164,10 +164,11 @@ public:
                          camDistance_;
         camera_.lookAt(eye, target);
 
-        // 2) The editor: dockspace + Hierarchy + Inspector + Viewport. This sizes
-        //    the viewport render target, sets the camera aspect, and applies any
-        //    gizmo/inspector edit and picking to the scene.
-        editor_->draw(scene_, camera_);
+        // 2) The editor: dockspace + Hierarchy + Inspector + Shader + Viewport.
+        //    Sizes the viewport render target, sets the camera aspect, applies
+        //    gizmo/inspector edits and picking, and drives the reflected material
+        //    inspector + live shader editor (hence the renderer).
+        editor_->draw(scene_, camera_, *renderer_);
 
         // 3) Render the scene into the target the editor just sized. Done here,
         //    after draw() but before the debug UI renders, so the viewport image
@@ -244,9 +245,8 @@ private:
 
         scene::MeshAttachment attachment;
         attachment.mesh = sphere_;
-        attachment.material.albedo = albedo_;
-        attachment.material.baseColor = color;
-        attachment.material.shininess = 48.0f;
+        attachment.material =
+            renderer::standardMaterial(color, vec3{1, 1, 1}, 48.0f, albedo_);
         scene_.node(visual)->mesh = attachment;
         return anchor;
     }

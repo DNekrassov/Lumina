@@ -290,9 +290,8 @@ private:
 
         scene::MeshAttachment attachment;
         attachment.mesh = sphere_;
-        attachment.material.albedo = albedo_;
-        attachment.material.baseColor = color;
-        attachment.material.shininess = 48.0f;
+        attachment.material =
+            renderer::standardMaterial(color, vec3{1, 1, 1}, 48.0f, albedo_);
         scene_.node(visual)->mesh = attachment;
         return anchor;
     }

@@ -10,6 +10,7 @@ add_subdirectory(m3b_gltf)       # async glTF loading: worker decode + upload qu
 add_subdirectory(m4_scene)       # scene graph hierarchy + live shader reload
 add_subdirectory(m5_hud)         # 2D HUD: SpriteBatch + text over the 3D scene
 add_subdirectory(m6_editor)      # in-engine editor: viewport (render-to-texture) + gizmos
-#   ... (M2..M6 per docs/architecture.md)
+add_subdirectory(m7_materials)   # data-driven materials + in-engine shader editor
+#   ... (M2..M7 per docs/architecture.md)
 #
 # Added as milestones come online.
